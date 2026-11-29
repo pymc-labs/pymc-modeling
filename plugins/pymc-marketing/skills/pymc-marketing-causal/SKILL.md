@@ -41,7 +41,7 @@ running code.
 4. **Acknowledge unmeasured endogeneity.** When budget rules respond to
    unobserved demand expectations, observational DAG adjustment alone cannot
    guarantee unbiased ROAS—anchor with lift tests (`pymc-marketing-mmm`) or
-   quasi-experimental designs (`causalpy-inference` when `pymc-ecosystem` is installed).
+   quasi-experimental designs (`causalpy-inference` when `causalpy` is installed).
 
 ## Workflow
 

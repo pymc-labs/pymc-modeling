@@ -1,7 +1,7 @@
 {
   "name": "pymc-core",
   "version": "6.4.0",
-  "description": "Core Bayesian modeling, PyMC-Extras, prior elicitation, ArviZ DataTree diagnostics, PyTensor workflows, lifecycle guardrails, commands, and reviewers.",
+  "description": "Core Bayesian modeling, PyMC-Extras, Bambi formula GLMs, nutpie Rust NUTS sampling, prior elicitation, ArviZ DataTree diagnostics, PyTensor workflows, lifecycle guardrails, commands, and reviewers.",
   "author": {
     "name": "PyMC Labs",
     "url": "https://www.pymc-labs.com"

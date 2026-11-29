@@ -4,6 +4,8 @@ Route Bayesian modeling tasks to the most specific skill in this plugin:
 
 - Model specification, likelihoods, hierarchies, GPs, time series, sampling, SBC: `pymc-modeling`
 - Marginalization, Pathfinder/Laplace/DADVI/INLA, state-space/ETS, `Prior`/`ModelBuilder`, specialized distributions: `pymc-extras`
+- Formula-based GLMs, hierarchical & distributional models, `bmb.interpret`: `bambi-modeling`
+- High-performance Rust/Numba/JAX NUTS sampling and mass-matrix adaptation: `nutpie-sampling`
 - Expert quantiles, PreliZ, prior predictive checks, prior sensitivity, shrinkage: `prior-elicitation`
 - Posterior diagnostics (divergences, rank R-hat, ESS, MCSE), PPCs, LOO/ELPD, stacking: `arviz-diagnostics`
 - Symbolic tensors, broadcasting, gradients, compilation, custom Ops & backends: `pytensor-workflows`

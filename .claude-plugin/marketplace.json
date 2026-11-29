@@ -6,13 +6,13 @@
     "url": "https://www.pymc-labs.com"
   },
   "metadata": {
-    "description": "PyMC Labs multi-plugin ecosystem for Bayesian modeling, PyMC-Extras, PyMC-Marketing, PyTensor, ArviZ diagnostics, MLflow tracking, and ecosystem libraries."
+    "description": "PyMC Labs multi-plugin ecosystem for Bayesian modeling, PyMC-Extras, Bambi, nutpie, PyMC-Marketing, CausalPy, PyTensor, ArviZ diagnostics, and MLflow tracking."
   },
   "plugins": [
     {
       "name": "pymc-core",
       "version": "6.4.0",
-      "description": "Core Bayesian modeling, PyMC-Extras, prior elicitation, ArviZ DataTree diagnostics, PyTensor workflows, lifecycle guardrails, commands, and reviewers.",
+      "description": "Core Bayesian modeling, PyMC-Extras, Bambi formula GLMs, nutpie Rust NUTS sampling, prior elicitation, ArviZ DataTree diagnostics, PyTensor workflows, lifecycle guardrails, commands, and reviewers.",
       "source": "./plugins/pymc-core",
       "strict": true
     },
@@ -24,17 +24,17 @@
       "strict": true
     },
     {
+      "name": "causalpy",
+      "version": "1.0.0",
+      "description": "Quasi-experimental Bayesian causal inference with CausalPy: DiD, Synthetic Control, Interrupted Time Series, Regression Discontinuity, IV, ANCOVA, audit command, and causal reviewer.",
+      "source": "./plugins/causalpy",
+      "strict": true
+    },
+    {
       "name": "pymc-mlops",
       "version": "1.0.0",
       "description": "MLflow experiment tracking, DataTree artifact persistence, PyMC-Marketing autologging, and MMM model restoration.",
       "source": "./plugins/pymc-mlops",
-      "strict": true
-    },
-    {
-      "name": "pymc-ecosystem",
-      "version": "1.0.0",
-      "description": "PyMC ecosystem libraries: Bambi formula GLMs, CausalPy quasi-experimental causal inference, and nutpie Rust-accelerated NUTS sampling.",
-      "source": "./plugins/pymc-ecosystem",
       "strict": true
     },
     {
@@ -55,7 +55,7 @@
     {
       "name": "pymc-all",
       "version": "7.0.0",
-      "description": "Complete PyMC Labs skill bundle across core modeling, PyMC-Extras, PyMC-Marketing, MLflow MLOps, Bambi, CausalPy, and nutpie.",
+      "description": "Complete PyMC Labs skill bundle across core modeling, PyMC-Extras, Bambi, nutpie, PyMC-Marketing, CausalPy, and MLflow MLOps.",
       "source": "./",
       "strict": false,
       "skills": [
@@ -64,14 +64,14 @@
         "./plugins/pymc-core/skills/prior-elicitation",
         "./plugins/pymc-core/skills/arviz-diagnostics",
         "./plugins/pymc-core/skills/pytensor-workflows",
+        "./plugins/pymc-core/skills/bambi-modeling",
+        "./plugins/pymc-core/skills/nutpie-sampling",
         "./plugins/pymc-marketing/skills/pymc-marketing-mmm",
         "./plugins/pymc-marketing/skills/pymc-marketing-clv",
         "./plugins/pymc-marketing/skills/pymc-marketing-choice",
         "./plugins/pymc-marketing/skills/pymc-marketing-causal",
-        "./plugins/pymc-mlops/skills/pymc-mlflow",
-        "./plugins/pymc-ecosystem/skills/bambi-modeling",
-        "./plugins/pymc-ecosystem/skills/causalpy-inference",
-        "./plugins/pymc-ecosystem/skills/nutpie-sampling"
+        "./plugins/causalpy/skills/causalpy-inference",
+        "./plugins/pymc-mlops/skills/pymc-mlflow"
       ]
     }
   ]

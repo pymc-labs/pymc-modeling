@@ -38,15 +38,14 @@ before fitting.
 4. **Fit and diagnose.** Pass `idata = model.fit(draws=..., tune=..., chains=..., random_seed=..., nuts_sampler="nutpie")`
    (when `nutpie` is installed; set `noncentered=True` by default for weak
    hierarchies, or test `noncentered=False` under strong group data). Audit
-   divergences, rank R-hat, bulk/tail ESS, and MCSE (using `arviz-diagnostics` when `pymc-core` is installed).
+   divergences, rank R-hat, bulk/tail ESS, and MCSE with `arviz-diagnostics`.
 5. **Interpret on the response scale.** Use `bmb.interpret.plot_predictions`,
    `bmb.interpret.comparisons`, and `bmb.interpret.slopes` (or `model.predict(idata, kind="response_params" | "response")`)
    to communicate effects in natural outcome units rather than raw log-odds or
    log-link coefficients alone.
-6. **Know when to graduate to PyMC.** Move to `pymc-modeling` (when `pymc-core`
-   is installed) when you need custom latent state-space dynamics, ODEs, bespoke
-   non-linear structural likelihoods, custom PyTensor Ops, or exact
-   marginalization (`pymc-extras` when `pymc-core` is installed).
+6. **Know when to graduate to PyMC.** Move to `pymc-modeling` when you need
+   custom latent state-space dynamics, ODEs, bespoke non-linear structural
+   likelihoods, custom PyTensor Ops, or exact marginalization (`pymc-extras`).
 
 ## References
 

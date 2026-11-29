@@ -86,8 +86,8 @@ class TestPluginEcosystem(unittest.TestCase):
         for expected in (
             "pymc-core",
             "pymc-marketing",
+            "causalpy",
             "pymc-mlops",
-            "pymc-ecosystem",
             "pymc-modeling",
             "pymc-all",
         ):
@@ -107,7 +107,7 @@ class TestPluginEcosystem(unittest.TestCase):
         plugin_dirs = sorted(p for p in PLUGINS_DIR.iterdir() if p.is_dir())
         self.assertEqual(
             [p.name for p in plugin_dirs],
-            ["pymc-core", "pymc-ecosystem", "pymc-marketing", "pymc-mlops"],
+            ["causalpy", "pymc-core", "pymc-marketing", "pymc-mlops"],
         )
 
         for plugin_dir in plugin_dirs:

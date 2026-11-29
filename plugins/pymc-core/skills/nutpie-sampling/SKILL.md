@@ -36,10 +36,10 @@ before configuring backends or adaptation options (`import nutpie; print(nutpie.
    - Reparameterize funnels first (non-centering, scaling, identifiability)—better adaptation cannot fix a broken model.
    - When correlated/curved posteriors still mix slowly, explore `nutpie`'s diagonal-plus-low-rank (`low_rank_modified_mass_matrix=True`) or normalizing-flow / gradient-based mass-matrix options (inspect exact kwargs via `inspect.signature(nutpie.sample)`).
 4. **Inspect `nutpie` diagnostics honestly.**
-   - Check `idata["sample_stats"]` (`diverging`, `energy`, `tree_depth`, `step_size`, `n_steps`, `reached_max_treedepth`) alongside rank R-hat, bulk/tail ESS, and MCSE (using `arviz-diagnostics` when `pymc-core` is installed).
+   - Check `idata["sample_stats"]` (`diverging`, `energy`, `tree_depth`, `step_size`, `n_steps`, `reached_max_treedepth`) alongside rank R-hat, bulk/tail ESS, and MCSE using `arviz-diagnostics`.
    - Note that `nutpie` may emit extra diagnostic variables (e.g., `mean_tree_accept`, `step_size_bar`, `unconstrained_draw` if requested) and supports `store_divergences=True` / `store_gradient=True` for debugging pathological geometry.
 5. **Fall back cleanly when unsupported.**
-   - Discrete RVs (requiring Metropolis/Gibbs compound steps) or custom Ops without Numba/JAX lowering cannot be sampled directly by `nutpie`. Either marginalize discrete states with `pymc-extras` (`pmx.marginalize`, see `pymc-extras` when `pymc-core` is installed) so `nutpie` can sample the continuous posterior, or use PyMC's compound sampler (`nuts_sampler="pymc"`).
+   - Discrete RVs (requiring Metropolis/Gibbs compound steps) or custom Ops without Numba/JAX lowering cannot be sampled directly by `nutpie`. Either marginalize discrete states with `pymc-extras` (`pmx.marginalize`) so `nutpie` can sample the continuous posterior, or use PyMC's compound sampler (`nuts_sampler="pymc"`).
 
 ## References
 
