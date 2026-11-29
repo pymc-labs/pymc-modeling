@@ -1,0 +1,9 @@
+{
+  "name": "pymc-marketing",
+  "author": {
+    "name": "PyMC Labs",
+    "url": "https://www.pymc-labs.com"
+  },
+  "homepage": "https://www.pymc-marketing.io",
+  "repository": "https://github.com/pymc-labs/pymc-modeling"
+}
