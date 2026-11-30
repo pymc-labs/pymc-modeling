@@ -21,9 +21,14 @@ def main():
         "identity", type=Path, help="JSON recording pinned participant identities"
     )
     p.add_argument("--seed", type=int, required=True)
-    p.add_argument("--repeats", type=int, default=1)
+    p.add_argument("--repeats", type=int)
     p.add_argument("--tasks", nargs="+", choices=sorted(study.TASKS))
     p.add_argument("--pilot", action="store_true")
+    p.add_argument(
+        "--handoff",
+        action="store_true",
+        help="fixed two-workflow artifact study; requires --seed 0",
+    )
     p = commands.add_parser(
         "export",
         help="assemble ONE participant workspace; transfer it to a separate worker",
@@ -61,6 +66,11 @@ def main():
         help="retained operator transcript/evidence identifier",
     )
     p.add_argument("--answer", type=Path)
+    p.add_argument(
+        "--handoff-file",
+        type=Path,
+        help="separate handoff.json from the operator inbox",
+    )
     p = commands.add_parser(
         "report", help="report all assigned pairs, including unknowns"
     )
@@ -72,7 +82,13 @@ def main():
                 out = sorted(study.TASKS)
             case "plan":
                 out = study.plan(
-                    a.run, study.load(a.identity), a.seed, a.repeats, a.tasks, a.pilot
+                    a.run,
+                    study.load(a.identity),
+                    a.seed,
+                    a.repeats,
+                    a.tasks,
+                    a.pilot,
+                    a.handoff,
                 )
             case "export":
                 study.export(a.run, a.slot, a.destination)
@@ -82,7 +98,13 @@ def main():
                 out = {"reserved": a.slot, "launched": False}
             case "finish":
                 out = study.finish(
-                    a.run, a.slot, a.status, a.seconds, a.reference, a.answer
+                    a.run,
+                    a.slot,
+                    a.status,
+                    a.seconds,
+                    a.reference,
+                    a.answer,
+                    a.handoff_file,
                 )
             case "report":
                 out = study.report(a.run)
