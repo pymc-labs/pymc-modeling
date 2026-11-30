@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,10 @@ from pymc_hooks.code_guard import (  # noqa: E402
     analyze_python_source,
     check_shell_env_mutation,
 )
-from pymc_hooks.env_probe import build_compatibility_notes  # noqa: E402
+from pymc_hooks.env_probe import (  # noqa: E402
+    build_compatibility_notes,
+    probe_environment,
+)
 
 CORE_CLI = (
     REPO_ROOT / "plugins" / "pymc-core" / "hooks" / "scripts" / "pymc_hook_cli.py"
@@ -59,20 +63,38 @@ def _run_hook(
 
 
 class TestAstAndCompatibilityRules(unittest.TestCase):
+    def test_probe_environment_runs_against_current_interpreter(self) -> None:
+        exe, versions = probe_environment(str(REPO_ROOT))
+        self.assertIsNotNone(exe)
+        self.assertIn("python", versions)
+        self.assertTrue(versions["python"])
+        if exe and Path(exe).resolve() == Path(sys.executable).resolve():
+            self.assertEqual(versions["python"], platform.python_version())
+
     def test_compatibility_notes_detect_api_eras_and_skew(self) -> None:
         notes = build_compatibility_notes(
-            {"pymc": "6.4.0", "arviz": "1.3.0", "pymc-marketing": "1.2.0", "nutpie": "0.14.0"}
+            {
+                "pymc": "6.4.0",
+                "arviz": "1.3.0",
+                "pymc-marketing": "1.2.0",
+                "nutpie": "0.14.0",
+            }
         )
-        joined = "\n".join(notes)
-        self.assertIn("DataTree", joined)
-        self.assertIn("Compatibility warning", joined)
-        self.assertIn("nutpie 0.14.0", joined)
-        self.assertIn("h5netcdf not detected", joined)
+        self.assertEqual(
+            set(notes),
+            {
+                "arviz_datatree",
+                "pymc_marketing_pin_skew",
+                "nutpie_available",
+                "h5netcdf_missing",
+            },
+        )
 
         legacy_notes = build_compatibility_notes({"pymc": "5.16.0", "arviz": "0.20.0"})
-        legacy_joined = "\n".join(legacy_notes)
-        self.assertIn("legacy InferenceData", legacy_joined)
-        self.assertIn("<6.0", legacy_joined)
+        self.assertEqual(
+            set(legacy_notes),
+            {"arviz_legacy", "pymc_legacy", "h5netcdf_missing"},
+        )
 
     def test_shell_env_mutation_detector(self) -> None:
         self.assertIsNotNone(check_shell_env_mutation("pip install pymc==6.3.2"))

@@ -29,14 +29,18 @@ TRACKED_PACKAGES = (
     "h5netcdf",
 )
 
-_PROBE_SCRIPT = (
-    "import importlib.metadata as m, json, platform; "
-    f"pkgs = {TRACKED_PACKAGES!r}; "
-    "out = {'python': platform.python_version()}; "
-    "for p in pkgs:\n"
-    "  try: out[p] = m.version(p)\n"
-    "  except m.PackageNotFoundError: pass\n"
-    "print(json.dumps(out))"
+_PROBE_SCRIPT = "\n".join(
+    [
+        "import importlib.metadata as m, json, platform",
+        f"pkgs = {TRACKED_PACKAGES!r}",
+        "out = {'python': platform.python_version()}",
+        "for p in pkgs:",
+        "    try:",
+        "        out[p] = m.version(p)",
+        "    except m.PackageNotFoundError:",
+        "        pass",
+        "print(json.dumps(out))",
+    ]
 )
 
 
@@ -101,17 +105,17 @@ def _major_minor(version_str: str | None) -> tuple[int, int] | None:
         return None
 
 
-def build_compatibility_notes(versions: dict[str, str]) -> list[str]:
-    """Summarize high-signal API era and compatibility bounds."""
-    notes: list[str] = []
+def build_compatibility_notes(versions: dict[str, str]) -> dict[str, str]:
+    """Return keyed API-era and compatibility notes for installed versions."""
+    notes: dict[str, str] = {}
     arviz_mm = _major_minor(versions.get("arviz"))
     if arviz_mm is not None:
         if arviz_mm >= (1, 0):
-            notes.append(
+            notes["arviz_datatree"] = (
                 'ArviZ 1.x detected: use xarray.DataTree mapping access (idata["posterior"], idata["sample_stats"]).'
             )
         else:
-            notes.append(
+            notes["arviz_legacy"] = (
                 "ArviZ <1.0 detected (legacy InferenceData API): verify signatures before using DataTree idioms."
             )
 
@@ -119,17 +123,19 @@ def build_compatibility_notes(versions: dict[str, str]) -> list[str]:
     pmm_mm = _major_minor(versions.get("pymc-marketing"))
     if pmm_mm is not None and pymc_mm is not None:
         if pmm_mm == (1, 2) and pymc_mm >= (6, 4):
-            notes.append(
+            notes["pymc_marketing_pin_skew"] = (
                 "Compatibility warning: pymc-marketing 1.2.x declares PyMC >=6.3.1,<6.4.0; inspect installed APIs carefully."
             )
     if pymc_mm is not None and pymc_mm < (6, 0):
-        notes.append(
+        notes["pymc_legacy"] = (
             f"PyMC {versions['pymc']} detected (<6.0): modern PyMC 6 DataTree guidance may differ; check installed signatures."
         )
     if "nutpie" in versions:
-        notes.append(f"nutpie {versions['nutpie']} available: prefer nutpie when compatible.")
+        notes["nutpie_available"] = (
+            f"nutpie {versions['nutpie']} available: prefer nutpie when compatible."
+        )
     if ("pymc" in versions or "pymc-marketing" in versions) and "h5netcdf" not in versions:
-        notes.append(
+        notes["h5netcdf_missing"] = (
             "h5netcdf not detected: check available xarray NetCDF engines before calling idata.to_netcdf()."
         )
     return notes
@@ -163,7 +169,7 @@ def run_env_probe(
         f"[pymc-plugin env-probe] Python {versions.get('python', 'unknown')} ({exe})",
         f"Installed PyMC ecosystem: {pkg_summary}",
     ]
-    for note in build_compatibility_notes(versions):
+    for note in build_compatibility_notes(versions).values():
         lines.append(f"- {note}")
     lines.append(
         "- Respect existing environment pins; do not install or downgrade packages without user confirmation."
