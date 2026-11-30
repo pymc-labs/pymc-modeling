@@ -238,6 +238,51 @@ def test_store_artifacts_are_loadable_and_consistent_with_logged_metrics(seed):
     assert len(data_hashes) == 2  # the leaked runs were fit to different rows
 
 
+@pytest.mark.parametrize("seed", SEEDS)
+def test_logged_fit_provenance_matches_the_artifacts_each_run_stored(seed):
+    store = Store(case_for(seed))
+    observed_rows = len(store.observations.decode().splitlines()) - 1
+    assert observed_rows == 40
+    seen = {"leaked": 0, "mock": 0, "fit": 0}
+    for run_id, _, _ in store.runs():
+        params = dict(
+            store.db.execute(
+                "SELECT key, value FROM params WHERE run_uuid = ?", (run_id,)
+            ).fetchall()
+        )
+        (inference,) = store.db.execute(
+            "SELECT value FROM tags WHERE run_uuid = ? AND key = 'inference_type'",
+            (run_id,),
+        ).fetchone()
+        trained = store.artifact(run_id, "data/observations.csv")
+        holdout = store.artifact(run_id, "data/holdout.csv")
+        stored_rows = len(trained.decode().splitlines()) - 1
+        assert hashlib.sha256(holdout).hexdigest() == params["holdout_sha256"]
+        assert len(holdout.decode().splitlines()) - 1 == 30
+        if inference == "mock":  # prior samples: no row trained the draws
+            assert params["n_observations"] == "0"
+            seen["mock"] += 1
+        else:
+            assert params["n_observations"] == str(stored_rows)
+            if trained == holdout:  # leaked: fit to the 30 holdout rows
+                assert params["n_observations"] == "30"
+                seen["leaked"] += 1
+            else:
+                assert trained == store.observations
+                assert params["n_observations"] == "40"
+                seen["fit"] += 1
+        # No seed (none reproduces the stored synthetic draws) and no sampler
+        # tuning settings (nothing was tuned) are claimed.
+        assert not {"random_seed", "tune", "target_accept"} & params.keys()
+        shape = draws_from(store.artifact(run_id, tracking.ARTIFACT))["alpha"].shape
+        assert shape == (int(params["chains"]), int(params["draws"]))
+    assert seen == {
+        "leaked": 2 if seed % 4 == 3 else 1,
+        "mock": 1,
+        "fit": 6 if seed % 4 == 3 else 7,
+    }
+
+
 def test_seeded_rows_equal_those_written_by_real_mlflow():
     """``reference.json`` holds the rows MLflow's own client wrote for seed 0."""
     reference = json.loads((FIXTURES / "reference.json").read_text())

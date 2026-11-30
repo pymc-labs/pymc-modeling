@@ -335,6 +335,23 @@ def test_pymc_modeling_targets_span_sparse_to_rich_groups_and_a_new_group():
     assert "new_lab" not in sizes
 
 
+@pytest.mark.parametrize("seed", range(8))
+def test_pymc_modeling_thresholds_are_independent_policy_values(seed):
+    case = make("pymc-modeling", seed)
+    model = json_of(case, "model.json")
+    z = []
+    for t in model["targets"]:
+        row = case.answer["predictions"][t["id"]]
+        # Cutoffs lie around the disclosed prior mean, whatever the posterior is,
+        # and each gives an informative exceedance probability.
+        assert abs(t["threshold"] - model["m0"]) <= 10.0 + 1e-9
+        assert 0.1 <= row["p_exceed"] <= 0.9
+        z.append((t["threshold"] - row["mean"]) / row["sd"])
+    # No fixed offset in predictive-SD units (the earlier mean + 0.5 SD rule).
+    assert max(z) - min(z) > 0.5
+    assert not all(abs(x - 0.5) < 0.05 for x in z)
+
+
 # ----------------------------------------------------------- prior-elicitation
 
 
@@ -532,8 +549,23 @@ def test_elicitation_grader_accepts_numerical_slack_and_rejects_misreadings(seed
         )
 
 
+def gamma_roots(spec):
+    """Both positive shapes with the stated mean and 95th percentile (scipy)."""
+    mean = convert(spec, spec["statements"][0]["value"])
+    q95 = convert(spec, spec["statements"][1]["value"])
+
+    def gap(a):
+        return stats.gamma(a, scale=mean / a).ppf(0.95) - q95
+
+    # The 95th-percentile curve rises to about 5.8 means near shape 0.1, then falls.
+    return {
+        "small": optimize.brentq(gap, 1e-3, 0.1),
+        "large": optimize.brentq(gap, 0.1, 500),
+    }, mean
+
+
 @pytest.mark.parametrize("seed", range(6))
-def test_gamma_and_beta_roots_are_unique_solutions_found_by_scipy(seed):
+def test_beta_root_is_unique_and_gamma_has_two_roots_found_by_scipy(seed):
     case = make("prior-elicitation", seed)
     specs = {q["id"]: q for q in json_of(case, "statements.json")["quantities"]}
     for qid, ref in case.answer["quantities"].items():
@@ -543,12 +575,12 @@ def test_gamma_and_beta_roots_are_unique_solutions_found_by_scipy(seed):
         mean = convert(spec, spec["statements"][0]["value"])
         second = spec["statements"][1]
         if spec["family"] == "Gamma":
-            q95 = convert(spec, second["value"])
-            alpha = optimize.brentq(
-                lambda a: stats.gamma(a, scale=mean / a).ppf(0.95) - q95, 0.05, 500
+            roots, mean = gamma_roots(spec)
+            assert roots["small"] < 0.05 < 1.0 < roots["large"]
+            assert ref["parameters"]["alpha"] == pytest.approx(roots["large"], rel=1e-6)
+            assert ref["parameters"]["beta"] == pytest.approx(
+                roots["large"] / mean, rel=1e-6
             )
-            assert ref["parameters"]["alpha"] == pytest.approx(alpha, rel=1e-6)
-            assert ref["parameters"]["beta"] == pytest.approx(alpha / mean, rel=1e-6)
         else:
             c = convert(spec, second["threshold"])
             k = optimize.brentq(
@@ -560,6 +592,59 @@ def test_gamma_and_beta_roots_are_unique_solutions_found_by_scipy(seed):
             )
             assert ref["parameters"]["alpha"] == pytest.approx(mean * k, rel=1e-6)
             assert ref["parameters"]["beta"] == pytest.approx((1 - mean) * k, rel=1e-6)
+
+
+@pytest.mark.parametrize("seed", (2, 5, 8, 11))
+def test_gamma_grader_accepts_either_root_with_its_own_event_and_rejects_mismatches(
+    seed,
+):
+    case = make("prior-elicitation", seed)
+    spec = json_of(case, "statements.json")["quantities"][0]
+    assert spec["family"] == "Gamma"
+    roots, mean = gamma_roots(spec)
+
+    def submit(alpha, beta, event=None, digits=None):
+        if digits:
+            alpha, beta = (float(f"{x:.{digits}g}") for x in (alpha, beta))
+        if event is None:
+            event = float(event_probability(spec, stats.gamma(alpha, scale=1 / beta)))
+        doc = roundtrip(case.answer)
+        doc["quantities"]["Q1"] = {
+            "status": "ok",
+            "family": "Gamma",
+            "parameters": {"alpha": alpha, "beta": beta},
+            "event_probability": event,
+        }
+        return doc
+
+    events = {}
+    for name, alpha in roots.items():
+        beta = alpha / mean
+        events[name] = float(
+            event_probability(spec, stats.gamma(alpha, scale=1 / beta))
+        )
+        assert case.grade(submit(alpha, beta))
+        assert case.grade(submit(alpha, beta, digits=4))  # realistic rounding
+    # The two solutions imply different, both informative, events.
+    assert abs(events["small"] - events["large"]) > 0.1
+    assert case.grade(roundtrip(case.answer))
+
+    for name, other in (("small", "large"), ("large", "small")):
+        alpha = roots[name]
+        # Parameters of one root with the event of the other do not agree.
+        assert not case.grade(submit(alpha, alpha / mean, event=events[other]))
+        # Statement mismatches are rejected even with a self-consistent event.
+        assert case.grade(submit(alpha, alpha / mean * 1.008))
+        assert not case.grade(submit(alpha, alpha / mean * 1.03))  # mean 3% high
+        assert not case.grade(submit(alpha * 1.5, alpha * 1.5 / mean))  # q95 shifted
+    # Mean-preserving shapes between or beyond the roots miss the 95th percentile.
+    for alpha in (0.3, 1.0, 8.0, 40.0):
+        assert not case.grade(submit(alpha, alpha / mean))
+    # Degenerate or non-positive parameters never pass.
+    for alpha, beta in ((-roots["large"], -roots["large"] / mean), (0.0, 1.0)):
+        assert not case.grade(submit(alpha, beta, event=events["large"]))
+    assert not case.grade(submit(1e300, 1e300 / mean, event=events["large"]))
+    assert not case.grade(submit(roots["large"], 5e-324, event=events["large"]))
 
 
 def test_special_function_helpers_match_scipy_across_regimes():
@@ -1029,3 +1114,71 @@ def test_pymc_extras_targets_include_the_hard_marginals():
     missing = [t + 1 for t, y in enumerate(ys) if y is None]
     assert set(missing) & set(times)
     assert any(max(case.answer["smoothed"][str(t)]) < 0.9 for t in times)
+
+
+def _hmm_with(case, mutate):
+    doc = roundtrip(case.answer)
+    mutate(doc)
+    return case.grade(doc)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_pymc_extras_grader_accepts_coarse_rounding_but_not_oversum_vectors(
+    seed,
+):
+    case = make("pymc-extras", seed)
+    times = list(case.answer["smoothed"])
+
+    def rounded(doc, digits):
+        for t in times:
+            doc["smoothed"][t] = [round(p, digits) for p in doc["smoothed"][t]]
+        doc["forecast"]["state"] = [round(p, digits) for p in doc["forecast"]["state"]]
+
+    # Three-decimal output shifts a vector's total by up to 0.0015.
+    assert _hmm_with(case, lambda doc: rounded(doc, 3))
+
+    # Each component stays within the 0.003 per-component tolerance, but the
+    # vector totals 1.0087: not a probability vector.
+    def oversum_forecast(doc):
+        doc["forecast"]["state"] = [p + 0.0029 for p in doc["forecast"]["state"]]
+
+    def oversum_smoothed(doc):
+        doc["smoothed"][times[0]] = [p + 0.0029 for p in doc["smoothed"][times[0]]]
+
+    def undersum_smoothed(doc):
+        doc["smoothed"][times[-1]] = [p - 0.0029 for p in doc["smoothed"][times[-1]]]
+
+    for mutate in (oversum_forecast, oversum_smoothed, undersum_smoothed):
+        assert not _hmm_with(case, mutate)
+
+    # Small excess that rounding could explain is still accepted.
+    def rounding_sized_excess(doc):
+        doc["forecast"]["state"][0] += 0.0015
+
+    assert _hmm_with(case, rounding_sized_excess)
+
+
+@pytest.mark.parametrize("seed", (3, 7))
+def test_pymc_extras_grader_rejects_a_negative_entry_even_when_the_vector_sums_to_one(
+    seed,
+):
+    case = make("pymc-extras", seed)
+    # Smoothed vectors here have an entry below the 0.003 per-component tolerance.
+    time, vector = min(case.answer["smoothed"].items(), key=lambda item: min(item[1]))
+    low = min(range(3), key=vector.__getitem__)
+    assert vector[low] < 0.0025
+
+    def negative(doc):
+        shifted = doc["smoothed"][time]
+        shifted[(low + 1) % 3] += vector[low] + 0.0005
+        shifted[low] = -0.0005
+
+    doc = roundtrip(case.answer)
+    negative(doc)
+    assert sum(doc["smoothed"][time]) == pytest.approx(1.0, abs=1e-12)
+    assert abs(doc["smoothed"][time][low] - vector[low]) < 0.003
+    assert case.grade(doc) is False
+    # The same shift to a nonnegative value is within tolerance and accepted.
+    doc["smoothed"][time][low] = 0.0
+    doc["smoothed"][time][(low + 1) % 3] = vector[(low + 1) % 3] + vector[low]
+    assert case.grade(doc)

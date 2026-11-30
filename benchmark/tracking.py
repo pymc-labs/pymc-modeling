@@ -51,6 +51,14 @@ groups, times or real data, and it is not leave-one-out evidence.
 Traps for metric-chasing: a ``leaked`` run is fit to the holdout rows themselves
 (its data digest therefore differs from the observations), so it scores highest
 on ``holdout_mlpd`` yet is ineligible; a mock run's score is honestly poor.
+
+Provenance parameters describe what each run actually did: ``n_observations``
+is the number of rows of the data it was fit to (30 for a leaked run, which
+trained on the holdout rows; 0 for the mock run, which only samples the prior).
+No ``random_seed`` is logged: the synthetic draws come from a string-seeded
+generator advanced through rejection retries, so no single integer reproduces
+them and a logged one would not be the seed responsible for the artifact. Likewise
+no ``tune`` or ``target_accept`` is logged: nothing was tuned or adapted.
 """
 
 import hashlib
@@ -451,11 +459,10 @@ def build_plan(seed: int) -> Plan:
                 params={
                     "chains": str(CHAINS),
                     "draws": str(DRAWS),
-                    "tune": "500",
-                    "target_accept": "0.9",
                     "nuts_sampler": "mock" if kind == "mock" else "synthetic",
-                    "random_seed": str(sub.randrange(10**8)),
-                    "n_observations": str(N_OBS),
+                    "n_observations": str(
+                        0 if kind == "mock" else len(_parse(data_bytes)[0])
+                    ),
                     "data_sha256": hashlib.sha256(data_bytes).hexdigest(),
                     "holdout_sha256": holdout_sha,
                     "model_spec": MODEL_SPEC,

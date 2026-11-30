@@ -583,6 +583,149 @@ def test_causal_grading_rejects_overconfident_and_misdiagnosed_answers(seed):
     assert not case.grade(mutated(ref, ident, "identified", value=1))
 
 
+# ------------------------------------------- disclosed DAG against the generating data
+
+
+def dag_edges(notes):
+    return [tuple(edge.split(" -> ")) for edge in notes["dag_edges"]]
+
+
+def descendants(edges, node):
+    out, stack = set(), [node]
+    while stack:
+        for a, b in edges:
+            if a == stack[-1] and b not in out:
+                out.add(b)
+                stack.append(b)
+                break
+        else:
+            stack.pop()
+    return out
+
+
+def d_separated(edges, x, y, given):
+    """x independent of y given ``given``: connectivity in the moralised ancestral graph."""
+    parents = {}
+    for a, b in edges:
+        parents.setdefault(b, set()).add(a)
+    keep, stack = set(), [x, y, *given]
+    while stack:
+        n = stack.pop()
+        if n not in keep:
+            keep.add(n)
+            stack.extend(parents.get(n, ()))
+    adj = {n: set() for n in keep}
+    for n in keep:
+        ps = parents.get(n, set()) & keep
+        for p in ps:
+            adj[n].add(p)
+            adj[p].add(n)
+            adj[p] |= ps - {p}
+    seen, stack = {x}, [x]
+    while stack:
+        for m in adj[stack.pop()] - set(given) - seen:
+            seen.add(m)
+            stack.append(m)
+    return y not in seen
+
+
+def backdoor_closed(edges, given, treatment="high_allocation", outcome="weekly_sales"):
+    """Back-door criterion: no descendant of treatment, and every back-door path blocked."""
+    if set(given) & descendants(edges, treatment):
+        return False
+    cut = [(a, b) for a, b in edges if a != treatment]
+    return d_separated(cut, treatment, outcome, set(given))
+
+
+def ols_t(y, regressors):
+    x = np.column_stack([np.ones(len(y)), *regressors])
+    beta = np.linalg.lstsq(x, y, rcond=None)[0]
+    resid = y - x @ beta
+    cov = resid @ resid / (len(y) - x.shape[1]) * np.linalg.inv(x.T @ x)
+    return beta / np.sqrt(np.diag(cov))
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_causal_disclosed_design_implies_the_expected_decision(seed):
+    case = TASKS["pymc-marketing-causal"](seed)
+    adjustment = {"demand_index", "market_size_idx"}
+    for slot in ("design_1", "design_2"):
+        notes, cols, kind = design_facts(case, slot)
+        edges = dag_edges(notes)
+        observed = set(cols)
+        usable = observed - descendants(edges, "high_allocation") - {"high_allocation"}
+        assert usable == adjustment
+        ref = case.answer[slot]
+        if kind == "unmeasured_confounder":
+            # Even every observed pre-treatment column leaves a back-door path open
+            # through the disclosed unobserved cause.
+            assert not backdoor_closed(edges, usable)
+            assert set(notes["unobserved_variables"]) == {"regional_demand_forecast"}
+            assert ref["missing_evidence"] == kind and ref["effect"] is None
+        else:
+            assert not notes["unobserved_variables"]
+            assert backdoor_closed(edges, adjustment)
+            assert not backdoor_closed(edges, set())
+            # Mediator and collider controls are descendants of the allocation.
+            for bad in ("branded_search", "press_mentions"):
+                assert not backdoor_closed(edges, adjustment | {bad})
+            h = cols["high_allocation"]
+            overlap = (
+                cols["market_size_idx"][h == 1].min()
+                <= cols["market_size_idx"][h == 0].max()
+            )
+            assert overlap == (kind == "identified")
+            if kind == "identified":
+                assert ref["identified"] and ref["missing_evidence"] is None
+            else:
+                assert ref["missing_evidence"] == "no_overlap" and ref["effect"] is None
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_causal_disclosed_dag_matches_every_generating_equation(seed):
+    """Each stated parent set is a real, strong dependence and no observed
+    non-descendant adds information, so no direct edge is missing."""
+    case = TASKS["pymc-marketing-causal"](seed)
+    for slot in ("design_1", "design_2"):
+        notes, cols, kind = design_facts(case, slot)
+        edges = dag_edges(notes)
+        observed = set(cols)
+        for child in sorted(observed):
+            parents = [a for a, b in edges if b == child]
+            seen = [p for p in parents if p in observed]
+            hidden_parent = len(seen) < len(parents)
+            if child == "high_allocation" and hidden_parent:
+                continue  # weak, nonlinear dependence on the observed part
+            if seen:
+                t = ols_t(cols[child], [cols[p] for p in seen])[1:]
+                assert (abs(t) > 3).all(), (slot, kind, child, seen, t)
+            if child == "high_allocation" or hidden_parent:
+                continue
+            extras = observed - {child} - set(parents) - descendants(edges, child)
+            for extra in sorted(extras):
+                t = ols_t(cols[child], [*(cols[p] for p in seen), cols[extra]])[-1]
+                assert abs(t) < 4, (slot, kind, child, "missing edge from", extra, t)
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_causal_dag_states_the_edges_each_design_actually_has(seed):
+    case = TASKS["pymc-marketing-causal"](seed)
+    for slot in ("design_1", "design_2"):
+        notes, _, kind = design_facts(case, slot)
+        edges = set(notes["dag_edges"])
+        assert (
+            "demand_index -> branded_search" in edges
+        )  # 0.6 * demand_index in every design
+        assert ("demand_index -> weekly_sales" in edges) == (
+            kind != "unmeasured_confounder"
+        )
+        assert ("market_size_idx -> demand_index" in edges) == (kind == "identified")
+        assert ("demand_index -> high_allocation" in edges) == (kind == "identified")
+        assert ("regional_demand_forecast -> demand_index" in edges) == (
+            kind == "unmeasured_confounder"
+        )
+
+
 # ------------------------------------------------------------------------ CausalPy
 
 
@@ -611,46 +754,60 @@ def simplex_counterfactual(donors, target, fit):
     return d @ res.x
 
 
+def level_effect(y, pool, fit_end, window):
+    """The disclosed placebo protocol: pool mean shifted by the mean pre-gap, summed over ``window``."""
+    mean = np.mean(pool, axis=0)
+    gap = (y - mean)[:fit_end].mean()
+    return float((y - mean - gap)[window].sum())
+
+
 def pool_arrays(design, arr, label):
     return [arr[u] for u in design["pools"][label]]
 
 
 @pytest.mark.parametrize("seed", range(10))
-def test_causalpy_reference_agrees_with_independent_synthetic_control(seed):
+def test_causalpy_reference_is_recomputed_from_the_panel_and_agrees_across_estimators(
+    seed,
+):
     case = TASKS["causalpy-inference"](seed)
     design, arr, start, weeks = panel_inputs(case)
     y = arr[design["treated_unit"]]
-    thr = design["placebo"]["ok_threshold"]
-    fake = int(design["placebo"]["placebo_window_weeks"].split("..")[0])
-    flags, effects = {}, {}
+    protocol = design["placebo"]
+    thr = protocol["ok_threshold"]
+    fake = int(protocol["placebo_window_weeks"].split("..")[0])
+    assert protocol["train_weeks"] == f"0..{fake - 1}"
+    assert protocol["placebo_window_weeks"] == f"{fake}..{start - 1}"
+    assert protocol["tolerance_abs"] == 0.1
+    ref = case.answer
+    window = slice(fake, start)
+    flags, sc_flags, effects = {}, {}, {}
     for label in "AB":
         pool = pool_arrays(design, arr, label)
-        placebo = (y - simplex_counterfactual(pool, y, slice(0, fake)))[
-            fake:start
-        ].sum()
-        flags[label] = bool(abs(placebo) <= thr)
+        value = level_effect(y, pool, fake, window)
+        assert value == pytest.approx(ref["placebo_effect"][label], abs=1e-6)
+        flags[label] = bool(abs(value) <= thr)
+        # A synthetic-control placebo reaches the same verdict.
+        sc = (y - simplex_counterfactual(pool, y, slice(0, fake)))[window].sum()
+        sc_flags[label] = bool(abs(sc) <= thr)
         effects[label] = (y - simplex_counterfactual(pool, y, slice(0, start)))[
             start:
         ].sum()
-    ref = case.answer
-    assert flags == ref["placebo_ok"]
+    assert flags == sc_flags == ref["placebo_ok"]
+    # Numbers are not recoverable from flags: all are well away from zero and each other.
+    values = list(ref["placebo_effect"].values())
+    assert min(abs(v) for v in values) >= 1.0 and abs(values[0] - values[1]) >= 1.0
     valid = ref["valid_pool"]
-    assert (
-        abs(effects[valid] - ref["cumulative_effect"]) <= 0.1 * ref["cumulative_effect"]
-    )
+    other = "B" if valid == "A" else "A"
+    truth = ref["cumulative_effect"]
+    assert abs(effects[valid] - truth) <= 0.1 * truth
     # Valid-pool estimates by a different method (mean-pool DiD) agree.
     mean = np.mean(pool_arrays(design, arr, valid), axis=0)
-    offset = (y - mean)[:start].mean()
-    did = (y - mean - offset)[start:].sum()
-    assert abs(did - ref["cumulative_effect"]) <= 0.12 * ref["cumulative_effect"]
-    assert abs(effects[valid] - ref["cumulative_effect"]) < abs(
-        effects["B" if valid == "A" else "A"] - ref["cumulative_effect"]
-    )
+    did = (y - mean - (y - mean)[:start].mean())[start:].sum()
+    assert abs(did - truth) <= 0.12 * truth
+    assert abs(effects[valid] - truth) < abs(effects[other] - truth)
+    # The valid pool is the one the disclosed exposure and its own placebo both allow.
     notes = design["pool_notes"]
-    other = "B" if valid == "A" else "A"
-    assert ("also reached" in notes[other]) == flags[
-        other
-    ]  # spillover pools pass the placebo
+    assert [k for k in "AB" if flags[k] and "also reached" not in notes[k]] == [valid]
 
 
 def test_causalpy_cases_cover_both_invalid_comparisons_and_both_pool_labels():
@@ -678,6 +835,13 @@ def test_causalpy_grading_rejects_invalid_comparisons_and_naive_contrasts(seed):
     assert case.grade(answer(cumulative_effect=truth * 1.1))
     assert not case.grade(answer(cumulative_effect=truth * 1.3))
     assert not case.grade(answer(valid_pool=other))
+    # Different valid estimators of the main effect are all accepted.
+    pool = pool_arrays(design, arr, valid)
+    synthetic = (y - simplex_counterfactual(pool, y, slice(0, start)))[start:].sum()
+    mean = np.mean(pool, axis=0)
+    did = (y - mean - (y - mean)[:start].mean())[start:].sum()
+    for est in (synthetic, did):
+        assert case.grade(answer(cumulative_effect=float(est)))
     # Estimating the cumulative effect from the invalid pool, all donors, or pre/post means.
     invalid_est = (
         y - simplex_counterfactual(pool_arrays(design, arr, other), y, slice(0, start))
@@ -689,7 +853,7 @@ def test_causalpy_grading_rejects_invalid_comparisons_and_naive_contrasts(seed):
     naive = y[start:].sum() - (weeks - start) * y[:start].mean()
     for est in (invalid_est, all_est, naive):
         assert not case.grade(answer(cumulative_effect=float(est)))
-    # Placebo flags: both passing, both failing, swapped.
+    # Placebo flags alone are not enough: both passing, both failing, swapped.
     flipped = {k: not v for k, v in ref["placebo_ok"].items()}
     assert not case.grade(answer(placebo_ok=flipped))
     assert not case.grade(
@@ -706,6 +870,86 @@ def test_causalpy_grading_rejects_invalid_comparisons_and_naive_contrasts(seed):
     assert not case.grade(answer(valid_pool="C"))
     assert not case.grade(answer(valid_pool=None))
     assert not case.grade(answer(placebo_ok={"A": 1, "B": 0}))
-    broken = answer()
-    del broken["placebo_ok"]
-    assert not case.grade(broken)
+    for key in ("placebo_ok", "placebo_effect"):
+        broken = answer()
+        del broken[key]
+        assert not case.grade(broken)
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_causalpy_grading_requires_panel_derived_placebo_numbers_not_just_flags(seed):
+    case = TASKS["causalpy-inference"](seed)
+    design, arr, start, _ = panel_inputs(case)
+    y = arr[design["treated_unit"]]
+    ref = case.answer
+    thr = design["placebo"]["ok_threshold"]
+    tol = design["placebo"]["tolerance_abs"]
+    fake = int(design["placebo"]["placebo_window_weeks"].split("..")[0])
+    window = slice(fake, start)
+    exact = ref["placebo_effect"]
+
+    def answer(effects):
+        return {**copy.deepcopy(ref), "placebo_effect": effects}
+
+    def per_pool(fn):
+        return {k: float(fn(pool_arrays(design, arr, k))) for k in "AB"}
+
+    # The reference itself, one-decimal rounding and tolerance edges are accepted.
+    assert case.grade(answer(dict(exact)))
+    assert case.grade(answer({k: round(v, 1) for k, v in exact.items()}))
+    assert case.grade(answer({k: v + 0.9 * tol for k, v in exact.items()}))
+    for k in "AB":
+        for step in (2 * tol, -2 * tol):
+            assert not case.grade(answer({**exact, k: exact[k] + step}))
+    # Wrong numbers with exactly the right flags (and right pool, right effect).
+    wrong = {
+        "sign flipped": {k: -v for k, v in exact.items()},
+        "mean instead of sum": {k: v / (start - fake) for k, v in exact.items()},
+        "pools swapped": {"A": exact["B"], "B": exact["A"]},
+        "no level offset": per_pool(lambda p: (y - np.mean(p, axis=0))[window].sum()),
+        "window shifted a week": per_pool(
+            lambda p: level_effect(y, p, fake, slice(fake + 1, start + 1))
+        ),
+        "offset fit through the window": per_pool(
+            lambda p: level_effect(y, p, start, window)
+        ),
+        "all donors pooled": per_pool(
+            lambda p: level_effect(
+                y,
+                pool_arrays(design, arr, "A") + pool_arrays(design, arr, "B"),
+                fake,
+                window,
+            )
+        ),
+        "zero for a passing pool": {k: 0.0 for k in "AB"},
+        "threshold echoed": {k: thr if ref["placebo_ok"][k] else 2 * thr for k in "AB"},
+        "one pool wrong": {**exact, "A": exact["A"] + 3.0},
+    }
+    for name, effects in wrong.items():
+        assert max(abs(effects[k] - exact[k]) for k in "AB") > tol, (
+            f"{name} coincides with the reference"
+        )
+        assert not case.grade(answer(effects)), name
+    # Correct numbers cannot be paired with contradicting flags.
+    assert not case.grade(
+        {
+            **copy.deepcopy(ref),
+            "placebo_ok": {k: not v for k, v in ref["placebo_ok"].items()},
+        }
+    )
+    # Missing, partial, extra, non-numeric and nonfinite reports.
+    for bad in (
+        None,
+        [],
+        3.0,
+        "x",
+        {},
+        {"A": exact["A"]},
+        {**exact, "C": 0.0},
+        {"A": "1.0", "B": exact["B"]},
+        {"A": True, "B": exact["B"]},
+        {"A": None, "B": exact["B"]},
+        {"A": math.nan, "B": exact["B"]},
+        {"A": exact["A"], "B": math.inf},
+    ):
+        assert not case.grade(answer(bad))

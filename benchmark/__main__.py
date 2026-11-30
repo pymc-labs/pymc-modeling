@@ -45,7 +45,14 @@ def main():
     p.add_argument("run", type=Path)
     p.add_argument("slot")
     p.add_argument(
-        "status", choices=["submitted", "timeout", "agent_error", "infrastructure"]
+        "status",
+        choices=[
+            "submitted",
+            "timeout",
+            "agent_error",
+            "infrastructure",
+            "unavailable",
+        ],
     )
     p.add_argument("--seconds", type=float, required=True)
     p.add_argument(

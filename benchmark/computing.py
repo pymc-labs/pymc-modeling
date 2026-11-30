@@ -255,7 +255,11 @@ rank-normalised split R-hat over the three parameters; `min_ess_bulk` and
 non-negative integers in chain order. Booleans must be JSON booleans and numbers
 finite JSON numbers (no strings). Numerical tolerance: `max_rhat` within
 0.005 + 3%; ESS values within 15% (bulk) / 20% (tail); `delta_mean` within 0.001;
-`delta_mcse` within 10%. Extra keys are ignored.
+`delta_mcse` within 10%. The tolerances only allow for alternative estimators of
+the same diagnostics; they never relax the criteria above. The reported evidence
+must agree with your own verdict: a run marked `computationally_reliable: true`
+must report `max_rhat` below {_AR_RHAT}, both ESS values at least {_AR_ESS:g}
+and no divergences, otherwise the submission is rejected. Extra keys are ignored.
 """
 
     def grade(actual) -> bool:
@@ -273,6 +277,13 @@ finite JSON numbers (no strings). Numerical tolerance: `max_rhat` within
                     atol, rtol = _AR_TOL.get(key, (0.0, 0.0))
                     if not _leaf(got.get(key, _MISSING), value, atol, rtol):
                         return False
+                if got["computationally_reliable"] and not (
+                    got["max_rhat"] < _AR_RHAT
+                    and got["min_ess_bulk"] >= _AR_ESS
+                    and got["min_ess_tail"] >= _AR_ESS
+                    and not any(got["divergences_by_chain"])
+                ):
+                    return False
             if not close(actual.get("selected_run", _MISSING), answer["selected_run"]):
                 return False
             for key in ("delta_mean", "delta_mcse"):

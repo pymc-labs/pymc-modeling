@@ -310,6 +310,45 @@ def test_arviz_specific_failures_are_quantified(seed):
         assert case.grade(picked) is False
 
 
+@pytest.mark.parametrize("seed", [0, 1, 2, 3, 5])
+def test_arviz_reliable_flag_must_agree_with_reported_evidence(seed):
+    case = TASKS["arviz-diagnostics"](seed)
+    truth = _arviz_analyst(case)
+    reliable = [k for k, v in truth["runs"].items() if v["computationally_reliable"]]
+    unreliable = [
+        k for k, v in truth["runs"].items() if not v["computationally_reliable"]
+    ]
+    assert reliable and unreliable
+
+    def edit(run, **fields):
+        mutated = copy.deepcopy(truth)
+        mutated["runs"][run].update(fields)
+        return case.grade(mutated)
+
+    for run in reliable:
+        # 1.02 is inside the numeric tolerance of the reference R-hat (~1.00) but
+        # fails the strict screening threshold the same run claims to pass.
+        assert edit(run, max_rhat=1.02) is False
+        assert edit(run, max_rhat=1.01) is False
+        # Alternative estimator below the threshold stays acceptable.
+        assert edit(run, max_rhat=1.009) is True
+        assert edit(run, min_ess_bulk=truth["runs"][run]["min_ess_bulk"] * 0.9) is True
+        assert edit(run, min_ess_tail=truth["runs"][run]["min_ess_tail"] * 0.9) is True
+        # Honest "not reliable" with the same evidence contradicts the reference.
+        assert edit(run, max_rhat=1.02, computationally_reliable=False) is False
+    for run in unreliable:
+        # Tolerance still covers a slightly different estimate of failing evidence.
+        rhat = truth["runs"][run]["max_rhat"]
+        assert edit(run, max_rhat=rhat * 1.02) is True
+    abstaining = case.answer["selected_run"] is None
+    if abstaining:
+        # Abstention with a coherent verdict is not penalised by the check.
+        assert case.grade(truth) is True
+    else:
+        chosen = case.answer["selected_run"]
+        assert edit(chosen, max_rhat=1.02) is False
+
+
 def test_arviz_diagnostics_match_arviz_for_every_run():
     """The assessor's own R-hat/ESS/MCSE equal ArviZ to display precision."""
     for seed in (0, 3, 6):

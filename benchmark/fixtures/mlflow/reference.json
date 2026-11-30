@@ -903,7 +903,7 @@
    [
     "gaussian-fit-341a66",
     "n_observations",
-    "40"
+    "30"
    ],
    [
     "gaussian-fit-341a66",
@@ -916,21 +916,6 @@
     "benchmark.tracking synthetic draws; not a PyMC fit"
    ],
    [
-    "gaussian-fit-341a66",
-    "random_seed",
-    "16506695"
-   ],
-   [
-    "gaussian-fit-341a66",
-    "target_accept",
-    "0.9"
-   ],
-   [
-    "gaussian-fit-341a66",
-    "tune",
-    "500"
-   ],
-   [
     "gaussian-fit-5513e3",
     "chains",
     "4"
@@ -969,21 +954,6 @@
     "gaussian-fit-5513e3",
     "producer",
     "benchmark.tracking synthetic draws; not a PyMC fit"
-   ],
-   [
-    "gaussian-fit-5513e3",
-    "random_seed",
-    "36588427"
-   ],
-   [
-    "gaussian-fit-5513e3",
-    "target_accept",
-    "0.9"
-   ],
-   [
-    "gaussian-fit-5513e3",
-    "tune",
-    "500"
    ],
    [
     "gaussian-fit-67c37a",
@@ -1026,21 +996,6 @@
     "benchmark.tracking synthetic draws; not a PyMC fit"
    ],
    [
-    "gaussian-fit-67c37a",
-    "random_seed",
-    "47811572"
-   ],
-   [
-    "gaussian-fit-67c37a",
-    "target_accept",
-    "0.9"
-   ],
-   [
-    "gaussian-fit-67c37a",
-    "tune",
-    "500"
-   ],
-   [
     "gaussian-fit-8cc99d",
     "chains",
     "4"
@@ -1079,21 +1034,6 @@
     "gaussian-fit-8cc99d",
     "producer",
     "benchmark.tracking synthetic draws; not a PyMC fit"
-   ],
-   [
-    "gaussian-fit-8cc99d",
-    "random_seed",
-    "44425668"
-   ],
-   [
-    "gaussian-fit-8cc99d",
-    "target_accept",
-    "0.9"
-   ],
-   [
-    "gaussian-fit-8cc99d",
-    "tune",
-    "500"
    ],
    [
     "gaussian-fit-9dc636",
@@ -1136,21 +1076,6 @@
     "benchmark.tracking synthetic draws; not a PyMC fit"
    ],
    [
-    "gaussian-fit-9dc636",
-    "random_seed",
-    "69680559"
-   ],
-   [
-    "gaussian-fit-9dc636",
-    "target_accept",
-    "0.9"
-   ],
-   [
-    "gaussian-fit-9dc636",
-    "tune",
-    "500"
-   ],
-   [
     "gaussian-fit-a93875",
     "chains",
     "4"
@@ -1189,21 +1114,6 @@
     "gaussian-fit-a93875",
     "producer",
     "benchmark.tracking synthetic draws; not a PyMC fit"
-   ],
-   [
-    "gaussian-fit-a93875",
-    "random_seed",
-    "18243391"
-   ],
-   [
-    "gaussian-fit-a93875",
-    "target_accept",
-    "0.9"
-   ],
-   [
-    "gaussian-fit-a93875",
-    "tune",
-    "500"
    ],
    [
     "gaussian-fit-c2f817",
@@ -1246,21 +1156,6 @@
     "benchmark.tracking synthetic draws; not a PyMC fit"
    ],
    [
-    "gaussian-fit-c2f817",
-    "random_seed",
-    "53140791"
-   ],
-   [
-    "gaussian-fit-c2f817",
-    "target_accept",
-    "0.9"
-   ],
-   [
-    "gaussian-fit-c2f817",
-    "tune",
-    "500"
-   ],
-   [
     "gaussian-fit-c42c02",
     "chains",
     "4"
@@ -1288,7 +1183,7 @@
    [
     "gaussian-fit-c42c02",
     "n_observations",
-    "40"
+    "0"
    ],
    [
     "gaussian-fit-c42c02",
@@ -1301,21 +1196,6 @@
     "benchmark.tracking synthetic draws; not a PyMC fit"
    ],
    [
-    "gaussian-fit-c42c02",
-    "random_seed",
-    "34127181"
-   ],
-   [
-    "gaussian-fit-c42c02",
-    "target_accept",
-    "0.9"
-   ],
-   [
-    "gaussian-fit-c42c02",
-    "tune",
-    "500"
-   ],
-   [
     "gaussian-fit-ecbe93",
     "chains",
     "4"
@@ -1354,21 +1234,6 @@
     "gaussian-fit-ecbe93",
     "producer",
     "benchmark.tracking synthetic draws; not a PyMC fit"
-   ],
-   [
-    "gaussian-fit-ecbe93",
-    "random_seed",
-    "80799080"
-   ],
-   [
-    "gaussian-fit-ecbe93",
-    "target_accept",
-    "0.9"
-   ],
-   [
-    "gaussian-fit-ecbe93",
-    "tune",
-    "500"
    ]
   ],
   "runs": [

@@ -1,5 +1,7 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 
@@ -60,7 +62,7 @@ def test_report_reconciles_assigned_arms(tmp_path):
         slot_id = slot["id"]
         wanted = outcome[idx // 2][slot["arm"]]
         if wanted is None:
-            study.finish(run, slot_id, "infrastructure", 0, "test/worker-unavailable")
+            study.finish(run, slot_id, "unavailable", 0, "test/worker-unavailable")
             with pytest.raises(ValueError, match="closed"):
                 study.start(run, slot_id, preflight(slot))
             continue
@@ -98,8 +100,33 @@ def test_report_reconciles_assigned_arms(tmp_path):
     )
     assert report["slot_status_counts"]["unstarted"] == 2
     assert report["slot_status_counts"]["timeout"] == 1
-    assert report["slot_status_counts"]["infrastructure"] == 2
+    assert report["slot_status_counts"]["unavailable"] == 2
+    for arm in study.ARMS:
+        assert row["reasons_by_arm"][arm]["unavailable"] == 1
+        assert row["reasons_by_arm"][arm]["unstarted"] == 1
     assert report["slot_status_counts"]["missing"] > 0
+
+
+def test_start_and_prelaunch_closure_are_mutually_exclusive(tmp_path):
+    run = tmp_path / "private"
+    a = study.plan(run, IDENTITY, 10, pilot=True)["slots"][0]
+    barrier = Barrier(2)
+
+    def attempt(which):
+        barrier.wait(timeout=5)
+        try:
+            if which == "start":
+                study.start(run, a["id"], preflight(a))
+            else:
+                study.finish(run, a["id"], "unavailable", 0, "test/prelaunch")
+        except ValueError:
+            return False
+        return True
+
+    with ThreadPoolExecutor(2) as executor:
+        assert sum(executor.map(attempt, ["start", "unavailable"])) == 1
+    counts = study.report(run)["slot_status_counts"]
+    assert counts.get("reserved_unresolved", 0) + counts.get("unavailable", 0) == 1
 
 
 def test_reservation_and_deadline(tmp_path):
@@ -121,6 +148,8 @@ def test_reservation_and_deadline(tmp_path):
             study.start(run, a["id"], {**preflight(a), key: value})
     study.start(run, a["id"], preflight(a))
     assert study.report(run)["slot_status_counts"]["reserved_unresolved"] == 1
+    with pytest.raises(ValueError, match="reserved"):
+        study.finish(run, a["id"], "unavailable", 0, "test/prelaunch")
     with pytest.raises(FileExistsError):
         study.start(run, a["id"], preflight(a))
     valid = tmp_path / "valid"

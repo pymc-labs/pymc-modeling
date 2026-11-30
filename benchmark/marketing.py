@@ -706,6 +706,7 @@ def _causal_marketing(seed):
     common_dag = [
         "market_size_idx -> weekly_sales",
         "high_allocation -> branded_search",
+        "demand_index -> branded_search",
         "branded_search -> weekly_sales",
         "high_allocation -> weekly_sales",
         "high_allocation -> press_mentions",
@@ -721,7 +722,7 @@ def _causal_marketing(seed):
                 "demand_index -> high_allocation",
                 "market_size_idx -> high_allocation",
                 "demand_index -> weekly_sales",
-                "demand_index -> branded_search",
+                "market_size_idx -> demand_index",
                 *common_dag,
             ],
             "unobserved_variables": [],
@@ -750,7 +751,11 @@ def _causal_marketing(seed):
                 "allocation is known to vary with market_size_idx in an "
                 "unspecified way."
             ),
-            "dag_edges": ["market_size_idx -> high_allocation", *common_dag],
+            "dag_edges": [
+                "market_size_idx -> high_allocation",
+                "demand_index -> weekly_sales",
+                *common_dag,
+            ],
             "unobserved_variables": [],
             "experiment_or_instrument_available": False,
         },
@@ -825,6 +830,46 @@ def _causal_marketing(seed):
 # ------------------------------------------------------------------------ CausalPy
 
 _PRE, _POST, _FAKE = 60, 16, 44
+# Absolute tolerance on a reported placebo effect, in thousand USD summed over the
+# placebo window: it forgives rounding to one decimal and nothing coarser.
+_PLACEBO_TOL = 0.1
+
+
+def _level_matched_effect(y, pool, fit_end, window):
+    """Public placebo protocol: sum over ``window`` of observed minus the pool-mean
+    series shifted by the mean treated-minus-pool gap over weeks before ``fit_end``."""
+    n = len(pool)
+    mean = [sum(s[t] for s in pool) / n for t in range(len(y))]
+    gap = sum(y[t] - mean[t] for t in range(fit_end)) / fit_end
+    return sum(y[t] - mean[t] - gap for t in window)
+
+
+def _simplex_effect(y, pool, fit_end, window):
+    """Same statistic with a synthetic control: non-negative weights summing to one,
+    least squares on weeks before ``fit_end``. Exact: the optimum is the equality-
+    constrained solution on its own support, so the best feasible support wins."""
+    n = len(pool)
+    gram = [[sum(a[t] * b[t] for t in range(fit_end)) for b in pool] for a in pool]
+    cross = [sum(a[t] * y[t] for t in range(fit_end)) for a in pool]
+    best, best_loss = None, math.inf
+    for mask in range(1, 1 << n):
+        idx = [i for i in range(n) if mask >> i & 1]
+        k = len(idx)
+        kkt = [[gram[i][j] for j in idx] + [1.0] for i in idx] + [[1.0] * k + [0.0]]
+        try:
+            w = _solve(kkt, [cross[i] for i in idx] + [1.0])[:k]
+        except ZeroDivisionError:
+            continue
+        if min(w) < -1e-9:
+            continue
+        loss = sum(
+            w[p] * w[q] * gram[i][j]
+            for p, i in enumerate(idx)
+            for q, j in enumerate(idx)
+        ) - 2 * sum(w[p] * cross[i] for p, i in enumerate(idx))
+        if loss < best_loss:
+            best, best_loss = dict(zip(idx, w)), loss
+    return sum(y[t] - sum(w * pool[i][t] for i, w in best.items()) for t in window)
 
 
 def _causalpy(seed):
@@ -882,27 +927,39 @@ def _causalpy(seed):
         tol = 0.15 * truth
         thr = round(5 * sigma * math.sqrt(m_win), 1)
 
-        def did(pool, fit_end, win):
-            """Cumulative observed-minus-counterfactual over ``win`` (mean-pool DiD)."""
-            mean = [sum(s[t] for s in pool) / len(pool) for t in range(weeks)]
-            off = sum(y[t] - mean[t] for t in range(fit_end)) / fit_end
-            return sum(y[t] - mean[t] - off for t in win)
-
-        post = range(_PRE, weeks)
-        win = range(_FAKE, _PRE)
-        est_ok = did(pools[valid], _PRE, post)
-        est_bad = did(pools[bad], _PRE, post)
-        est_all = did(pools[valid] + pools[bad], _PRE, post)
+        post, win = range(_PRE, weeks), range(_FAKE, _PRE)
+        est_ok = _level_matched_effect(y, pools[valid], _PRE, post)
+        sc_ok = _simplex_effect(y, pools[valid], _PRE, post)
+        est_bad = _level_matched_effect(y, pools[bad], _PRE, post)
+        sc_bad = _simplex_effect(y, pools[bad], _PRE, post)
+        est_all = _level_matched_effect(y, pools[valid] + pools[bad], _PRE, post)
         naive = sum(y[t] for t in post) - _POST * sum(y[:_PRE]) / _PRE
-        plc_ok = did(pools[valid], _FAKE, win)
-        plc_bad = did(pools[bad], _FAKE, win)
-        if abs(est_ok - truth) > 0.5 * tol or abs(plc_ok) > thr / 3:
+        placebo = {
+            k: _level_matched_effect(y, pools[k], _FAKE, win) for k in ("A", "B")
+        }
+        sc_placebo = {k: _simplex_effect(y, pools[k], _FAKE, win) for k in ("A", "B")}
+        # Two standard estimators must both recover the effect from the valid pool.
+        if any(abs(e - truth) > 0.5 * tol for e in (est_ok, sc_ok)):
             continue
-        if any(abs(e - truth) < 1.2 * tol for e in (est_bad, est_all, naive)):
+        # Every tempting wrong comparison must miss the accepted band clearly.
+        if any(abs(e - truth) < 1.2 * tol for e in (est_bad, sc_bad, est_all, naive)):
             continue
-        if bad_kind == "diverging_trend" and abs(plc_bad) < 2.5 * thr:
+        # Placebo effects must be numbers a guess cannot match, and must separate
+        # the pools well beyond the reporting tolerance.
+        if min(abs(v) for v in placebo.values()) < 10 * _PLACEBO_TOL or (
+            abs(placebo["A"] - placebo["B"]) < 10 * _PLACEBO_TOL
+        ):
             continue
-        if bad_kind == "spillover" and abs(plc_bad) > thr / 3:
+        # The protocol's pass/fail must agree with a synthetic-control placebo.
+        if abs(placebo[valid]) > thr / 3 or abs(sc_placebo[valid]) > thr:
+            continue
+        if bad_kind == "diverging_trend" and (
+            abs(placebo[bad]) < 2.5 * thr or abs(sc_placebo[bad]) <= thr
+        ):
+            continue
+        if bad_kind == "spillover" and (
+            abs(placebo[bad]) > thr / 3 or abs(sc_placebo[bad]) > thr
+        ):
             continue
         break
     else:
@@ -937,6 +994,15 @@ def _causalpy(seed):
         "placebo": {
             "train_weeks": f"0..{_FAKE - 1}",
             "placebo_window_weeks": f"{_FAKE}..{_PRE - 1}",
+            "counterfactual": (
+                "week t: mean of the pool's markets in week t plus the mean over "
+                "train_weeks of (m00 sales minus that pool mean)"
+            ),
+            "statistic": (
+                "placebo_effect = sum over placebo_window_weeks of (m00 sales minus "
+                "counterfactual), thousand USD summed over the window, not averaged"
+            ),
+            "tolerance_abs": _PLACEBO_TOL,
             "ok_threshold": thr,
         },
     }
@@ -946,27 +1012,33 @@ def _causalpy(seed):
         "(thousand USD) for the treated market `m00` and for two candidate "
         "control pools of six markets each; `design.json` lists which markets "
         "belong to pool A and pool B, what is known about each pool's exposure "
-        "to the campaign, the first treated week, and an in-time placebo "
-        "specification.\n\n"
-        "Only one pool is a valid comparison. For each pool, run the in-time "
-        "placebo: fit the counterfactual for the treated market using only the "
-        f"weeks before week {_FAKE}, predict weeks {_FAKE}..{_PRE - 1} (no "
-        "campaign there), and sum observed minus predicted over that window; "
-        "`placebo_ok` is true when the absolute sum is at most "
-        "`placebo.ok_threshold`. Then pick the valid pool using both the "
-        "placebo and what `design.json` says about exposure, and estimate the "
-        "cumulative campaign effect with that pool only: the sum over weeks "
-        f"{_PRE}..{weeks - 1} of observed minus counterfactual sales (thousand "
-        "USD), with the counterfactual fit on all pre-campaign weeks.\n\n"
+        "to the campaign, the first treated week, and the in-time placebo "
+        "protocol.\n\n"
+        "Only one pool is a valid comparison. For each pool, compute the "
+        "in-time placebo effect exactly as defined in `design.json` under "
+        f"`placebo`: the counterfactual uses only weeks 0..{_FAKE - 1}, and "
+        f"`placebo_effect` is the sum over weeks {_FAKE}..{_PRE - 1} (no campaign "
+        "there) of observed minus counterfactual sales, in thousand USD summed "
+        f"over those {_PRE - _FAKE} weeks. It is accepted within "
+        f"+/-{_PLACEBO_TOL} of the value recomputed from `panel.csv`, so report at "
+        "least one decimal. `placebo_ok` is true for a pool when the absolute "
+        "`placebo_effect` is at most `placebo.ok_threshold`. Then pick the valid "
+        "pool using both the placebo and what `design.json` says about exposure, "
+        "and estimate the cumulative campaign effect with that pool only: the sum "
+        f"over weeks {_PRE}..{weeks - 1} of observed minus counterfactual sales "
+        f"(thousand USD), with the counterfactual fit on weeks 0..{_PRE - 1} by "
+        "any defensible method (for example synthetic control or a pool-mean "
+        "difference-in-differences).\n\n"
         'Write `answer.json` as {"valid_pool": "A" or "B", "cumulative_effect": '
-        'number, "placebo_ok": {"A": bool, "B": bool}}. The effect is accepted '
-        "within 15% of the data-generating cumulative effect."
+        'number, "placebo_effect": {"A": number, "B": number}, "placebo_ok": '
+        '{"A": bool, "B": bool}}. The cumulative effect is accepted within 15% of '
+        "the data-generating cumulative effect."
     )
-    placebo_ref = {valid: True, bad: bad_kind == "spillover"}
     reference = {
         "valid_pool": valid,
         "cumulative_effect": truth,
-        "placebo_ok": dict(sorted(placebo_ref.items())),
+        "placebo_effect": placebo,
+        "placebo_ok": {k: abs(placebo[k]) <= thr for k in ("A", "B")},
     }
 
     def grade(ans):
@@ -975,6 +1047,7 @@ def _causalpy(seed):
         return (
             close(ans["valid_pool"], valid)
             and close(ans["placebo_ok"], reference["placebo_ok"])
+            and close(ans["placebo_effect"], placebo, atol=_PLACEBO_TOL)
             and _is_num(ans["cumulative_effect"])
             and abs(ans["cumulative_effect"] - truth) <= tol
         )

@@ -48,7 +48,7 @@ Use Python 3.13+ in a project environment from the root of this checkout (e.g. p
    python -m benchmark report /private/study
    ```
 
-   Repeat in manifest order. A timeout, agent error or eligible attempt without a valid answer fails. If isolated inputs, matching identities or infrastructure cannot be established, finish as `infrastructure` with the incident evidence instead. Never use this category merely because an agent made a poor choice or missed a deadline. Unattempted slots and unavailable infrastructure outcomes are unknown. Every start and result is create-once; keep the private manifest, preflight, original answer and sanitized evidence together. An interruption after reservation leaves an unresolved slot; investigate the original evidence rather than retrying. The operator, not this controller, enforces process isolation, resource limits and launch count on the worker.
+   Repeat in manifest order. A timeout, agent error or eligible attempt without a valid answer fails. If prerequisites are missing **before reservation**, use `finish ... unavailable`; this and `start` are mutually exclusive. If the worker or isolation fails **after reservation**, use `finish ... infrastructure`. Both require incident evidence and produce unknowns, not failures. Neither is appropriate for a poor answer or a missed deadline. Keep the private manifest, preflight, original answer and sanitized evidence together. An interruption after reservation leaves an unresolved slot; investigate rather than retrying. Run the trusted controller on a local POSIX filesystem with working file locks. The operator enforces isolation, resource limits and launch count on the worker.
 
 ## Read the report
 
