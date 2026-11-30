@@ -6,13 +6,13 @@ import json
 import math
 import os
 import random
-import stat
 import sys
 import tempfile
 from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import handoff
 from .catalog import PILOT, TASKS
 from .exposure import HARNESSES, RUNTIME_PROFILES, stage
 
@@ -146,7 +146,9 @@ def external(path):
     return path
 
 
-def plan(run, identity, seed, repeats=1, tasks=None, pilot=False):
+def plan(
+    run, identity, seed, repeats=None, tasks=None, pilot=False, handoff_mode=False
+):
     def named(value):
         return isinstance(value, str) and bool(value.strip())
 
@@ -159,6 +161,17 @@ def plan(run, identity, seed, repeats=1, tasks=None, pilot=False):
         raise ValueError(
             f"expected pinned identity fields {sorted(IDENTITY)} and a supported harness"
         )
+    if handoff_mode:
+        if (
+            pilot
+            or seed != 0
+            or repeats not in (None, 3)
+            or (tasks is not None and tuple(tasks) != tuple(handoff.MODULES))
+        ):
+            raise ValueError("handoff-v1 fixes seed 0, two workflows, three pairs each")
+        tasks, repeats = list(handoff.MODULES), 3
+    elif repeats is None:
+        repeats = 1
     tasks = list((PILOT if pilot else sorted(TASKS)) if tasks is None else tasks)
     if (
         repeats < 1
@@ -188,7 +201,13 @@ def plan(run, identity, seed, repeats=1, tasks=None, pilot=False):
         task = tasks[index % len(tasks)]
         fixture_seed = rng.getrandbits(63)
         pair = f"p{n + 1:04d}"
-        pinned = fixture_id(casefiles(TASKS[task](fixture_seed)))
+        case = TASKS[task](fixture_seed)
+        files = casefiles(case)
+        metadata = {}
+        if handoff_mode:
+            handoff.materials(files, task, case)
+            metadata["handoff_applicable"] = handoff.applicable(task, case)
+        pinned = fixture_id(files)
         runtime = (
             runtimes[RUNTIME_PROFILES[task]] if isinstance(runtimes, dict) else runtimes
         )
@@ -203,11 +222,12 @@ def plan(run, identity, seed, repeats=1, tasks=None, pilot=False):
                     "fixture_sha256": pinned,
                     "runtime": runtime,
                     "arm": arm,
+                    **metadata,
                 }
             )
     run = external(run)
     manifest = {
-        "protocol": 1,
+        "protocol": 2 if handoff_mode else 1,
         "pilot": pilot,
         "deadline_seconds": 900,
         "seed": seed,
@@ -233,6 +253,8 @@ def current_case(manifest, slot):
         raise ValueError("controller, catalog or skills differ from assignment")
     case = TASKS[slot["task"]](slot["seed"])
     files = casefiles(case)
+    if manifest["protocol"] == 2:
+        handoff.materials(files, slot["task"], case)
     if fixture_id(files) != slot["fixture_sha256"]:
         raise ValueError("fixture differs from assignment")
     return case, files
@@ -266,6 +288,32 @@ def start(run, slot_id, evidence):
     current_case(manifest, slot)
     expected = sorted(TASKS) if slot["arm"] == "skills" else []
     observed_identity = {**manifest["identity"], "runtime": slot["runtime"]}
+    if manifest["protocol"] == 2:
+        raw, error = handoff.read_submission(
+            run / "handoff-qualification.json", MAX_ANSWER
+        )
+        decision = decode(raw) if raw is not None else None
+        if (
+            error
+            or not isinstance(decision, dict)
+            or decision.get("decision") != "approved"
+            or decision.get("purpose_ledger") is not True
+            or decision.get("zero_auxiliary_requests") is not True
+            or decision.get("manifest_sha256")
+            != digest((run / "manifest.json").read_bytes())
+            or evidence.get("handoff_qualification_sha256") != digest(raw)
+            or not all(
+                isinstance(decision.get(k), str) and decision[k].strip()
+                for k in (
+                    "accounting_reference",
+                    "protected_route_reference",
+                    "owner_authorization_reference",
+                )
+            )
+        ):
+            raise ValueError(
+                "no start: missing or unapproved route qualification for this manifest"
+            )
     if (
         evidence.get("identity") != observed_identity
         or evidence.get("discovered_skills") != expected
@@ -294,24 +342,27 @@ def start(run, slot_id, evidence):
         save(run / f"{slot_id}.start.json", evidence)
 
 
-def score_file(path, case):
+def _score_answer(path, case, track_selection):
     # Only the operator-selected regular answer file crosses the trust boundary.
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return False, "missing", None
-    except OSError as e:
-        raise ValueError("intake requires a regular nonsymlink file") from e
-    with os.fdopen(fd, "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            raise ValueError("intake requires a regular nonsymlink file")
-        raw = f.read(MAX_ANSWER + 1)
-    if len(raw) > MAX_ANSWER:
-        return False, "oversize", None
+    raw, error = handoff.read_submission(path, MAX_ANSWER)
+    selection = "unobserved"
+    if error:
+        return (
+            None if error == "intake_infrastructure" else False,
+            error,
+            None,
+            selection,
+        )
     try:
         obj = decode(raw)
         if not isinstance(obj, dict):
             raise ValueError("not an answer object")
+        if track_selection:
+            from .tracked_handoff import classify_selection
+
+            selection = classify_selection(
+                obj.get("run_id", ...), case.answer["run_id"]
+            )
         passed = case.grade(obj)
     except (
         ValueError,
@@ -321,11 +372,18 @@ def score_file(path, case):
         ArithmeticError,
         RecursionError,
     ):
-        return False, "invalid", digest(raw)
-    return bool(passed), "graded", digest(raw)
+        return False, "invalid", digest(raw), selection
+    return bool(passed), "graded", digest(raw), selection
 
 
-def finish(run, slot_id, status, seconds, reference, answer=None):
+def score_file(path, case):
+    passed, reason, sha, _ = _score_answer(path, case, False)
+    if reason == "unsafe_file":
+        raise ValueError("intake requires a regular nonsymlink file")
+    return passed, reason, sha
+
+
+def finish(run, slot_id, status, seconds, reference, answer=None, handoff_file=None):
     manifest, slot = lookup(run, slot_id)
     if (
         not isinstance(reference, str)
@@ -342,15 +400,27 @@ def finish(run, slot_id, status, seconds, reference, answer=None):
         "unavailable",
     }:
         raise ValueError("unknown slot outcome")
-    if (answer is not None) != (status == "submitted"):
+    extended = manifest["protocol"] == 2
+    if handoff_file is not None and (not extended or status != "submitted"):
+        raise ValueError("only a submitted handoff study slot takes a handoff file")
+    if (answer is not None and status != "submitted") or (
+        not extended and (answer is not None) != (status == "submitted")
+    ):
         raise ValueError("only submitted status takes an answer file (may be missing)")
     case, _ = current_case(manifest, slot)
     passed, reason, sha = None, status, None
+    track_selection = extended and slot["task"] == "pymc-mlflow"
+    selection = "unobserved"
     if status not in {"infrastructure", "unavailable"}:
         if seconds > manifest["deadline_seconds"] or status == "timeout":
             passed, reason = False, "timeout"
         elif status == "submitted":
-            passed, reason, sha = score_file(answer, case)
+            if extended:
+                passed, reason, sha, selection = _score_answer(
+                    answer, case, track_selection
+                )
+            else:
+                passed, reason, sha = score_file(answer, case)
         else:
             passed = False
     result = {
@@ -361,6 +431,16 @@ def finish(run, slot_id, status, seconds, reference, answer=None):
         "reference": reference,
         "answer_sha256": sha,
     }
+    if track_selection:
+        result["science_run_selection"] = selection
+    if extended:
+        if not slot["handoff_applicable"]:
+            artifact = handoff.record(None, "not_applicable")
+        elif status == "submitted" and seconds <= manifest["deadline_seconds"]:
+            artifact = handoff.assess(slot["task"], slot["seed"], handoff_file, case)
+        else:
+            artifact = handoff.record(passed, reason)
+        result["handoff"] = artifact
     with slot_transition(run, slot_id):
         started = (run / f"{slot_id}.start.json").exists()
         if status == "unavailable" and started:
@@ -386,28 +466,39 @@ def report(run):
                 else "unstarted",
             }
         statuses[r["reason"]] += 1
+        if m["protocol"] == 2:
+            r.setdefault(
+                "handoff",
+                handoff.record(
+                    None, r["reason"] if s["handoff_applicable"] else "not_applicable"
+                ),
+            )
         by_task.setdefault(s["task"], {}).setdefault(s["pair"], {})[s["arm"]] = r
-    rows = {}
-    for task, pairs in by_task.items():
+
+    def paired(pairs):
         n = len(pairs)
-        wins = losses = ties = lower = upper = 0
+        wins = losses = both_pass = both_fail = lower = upper = 0
         for pair in pairs.values():
             a, b = pair["skills"]["pass"], pair["control"]["pass"]
             if a is not None and b is not None:
                 wins += a > b
                 losses += a < b
-                ties += a == b
+                both_pass += a and b
+                both_fail += not a and not b
             lower += (0 if a is None else a) - (1 if b is None else b)
             upper += (1 if a is None else a) - (0 if b is None else b)
+        ties = both_pass + both_fail
         known = wins + losses + ties
-        rows[task] = {
+        return {
             "assigned_pairs": n,
             "known_pairs": known,
             "skills_wins": wins,
             "control_wins": losses,
             "ties": ties,
+            "both_pass": both_pass,
+            "both_fail": both_fail,
             "known_pair_difference": (wins - losses) / known if known else None,
-            "assigned_difference_bounds": [lower / n, upper / n],
+            "assigned_difference_bounds": [lower / n, upper / n] if n else None,
             "arms": {
                 arm: dict(
                     Counter(
@@ -426,6 +517,40 @@ def report(run):
                 for arm in ARMS
             },
         }
+
+    rows = {}
+    for task, pairs in by_task.items():
+        rows[task] = paired(pairs)
+        if m["protocol"] == 2:
+            eligible = {
+                k: {arm: p[arm]["handoff"] for arm in ARMS}
+                for k, p in pairs.items()
+                if p["control"]["handoff"]["reason"] != "not_applicable"
+            }
+            rows[task]["handoff"] = {
+                **paired(eligible),
+                "not_applicable_pairs": len(pairs) - len(eligible),
+            }
+            if task == "pymc-mlflow":
+                rows[task]["science_run_selection_by_arm"] = {
+                    arm: dict(
+                        Counter(
+                            p[arm].get("science_run_selection", "unobserved")
+                            for p in pairs.values()
+                        )
+                    )
+                    for arm in ARMS
+                }
+                breakdown = {arm: {} for arm in ARMS}
+                for key, outcomes in eligible.items():
+                    for arm, artifact in outcomes.items():
+                        selected = pairs[key][arm].get(
+                            "science_run_selection", "unobserved"
+                        )
+                        breakdown[arm].setdefault(selected, Counter())[
+                            artifact["reason"]
+                        ] += 1
+                rows[task]["eligible_handoff_reasons_by_science_selection"] = breakdown
     return {
         "identity": m["identity"],
         "revision": m["revision"],
