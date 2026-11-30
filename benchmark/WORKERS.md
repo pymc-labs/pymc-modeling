@@ -1,0 +1,41 @@
+# Participant workers
+
+`benchmark export` prepares files, not a sandbox. The assessor holds the repository, schedule, seed, grader, transcripts and answers. Each participant gets its own disposable workspace containing only `TASK.md`, its inputs and, in treatment, the native skill directory below. Never give participants a home directory, account, shared storage, browser profile or network path through which they can read assessor or earlier-session material. Do not run participants in the checkout.
+
+## What was actually verified
+
+| Harness inspected | Native treatment root | Evidence; launch eligibility |
+|---|---|---|
+| OMP 19.4.0 | `.omp/skills/` | In a clean home, `omp read skill://__none__` listed all 13 prepared skills in treatment and none in control, without invoking a model. The developer's ordinary home contaminated control. This establishes offline discovery only, not live use, billing or sandboxing. |
+| Claude Code 2.1.332 | `.claude/skills/` | Packaging matches the [project skills layout](https://code.claude.com/docs/en/skills). No effective offline inventory verified for this version. `system/init` after launch may corroborate exposure, but cannot satisfy the **before-start** gate. Do not schedule until effective offline inventory is independently available. `--bare` bypasses subscription login; do not use it. |
+| Antigravity (`agy`) 1.5.20 | `.agents/skills/` | Packaging only. User-level skills can override workspace skills; print-mode discovery and exclusion of built-in delegation have not been established. Do not launch while either is unknown. |
+
+A successful package check is not live exposure. No harness/model calls were made to validate these launch modes. Keep version changes and different models in separate study manifests.
+
+## Provision matched workers
+
+- Resolve a participant image **before** assignment. For `core` use PyMC 6.4, PyTensor 3.3, ArviZ 1.3 and compatible Bambi, nutpie, PreliZ and PyMC-Extras. The repository's `extras` Pixi environment covers PyMC/Extras, **not** this complete image. For `marketing` use PyMC-Marketing 1.2.x with its PyMC `>=6.3.1,<6.4.0` constraint, plus MLflow where required. For `causalpy` use a separately resolved CausalPy stack (0.9.0's dependencies differ from the PyMC 6 stack). Don't force all three into one interpreter. Record the resolved lock, image digest, harness executable/version, model, thinking-effort and tool-policy settings. Disable installation at run time.
+- The plan accepts a single compatible image identity or a `runtime` object mapping **each selected profile** to its image digest. The pilot uses `core` and `causalpy`; e.g. `"runtime":{"core":"sha256:<core-image>","causalpy":"sha256:<causalpy-image>"}`. The controller pins the appropriate runtime into **both slots of each pair**. At start, attest the single observed runtime in `evidence.identity.runtime`, not the whole mapping. One harness, model, policy and subscription route cover all four slots.
+- Use a fresh VM or equivalent enforced boundary for each slot. The agent's tools get only input files, local interpreter/tools and writable scratch/output, **no** Internet access, harness executable or provider credentials. Put harness login and provider-only egress on the harness side of a separate security boundary. Protect the session log and deadline watchdog from tool writes. An empty `HOME`, sanitized `env`, Docker image or permission flag alone does not enforce these requirements. If the chosen deployment gives agent shell commands the harness's credentials or allows nested model invocations, do not start it.
+- Pin a clean config for the harness and inspect effective discovery, including parent directories, managed and account-synced settings, MCP, default agents, hooks and commands. Exclude unrelated personal skills entirely; intrinsic resources must be identical and may not enable delegation. Do not install a full plugin or omit the skill read tool. Never count reading a skill as the endpoint.
+- Subscription protection must cover the **actual noninteractive launch route**. Confirm with the account owner that overages and API fallback cannot bill. First-party Team login is insufficient. Do not enable API keys, provider overrides, auto-retries, model fallback or title-generation calls. No model-backed preflight. Provisioning/investigation must not itself make a model call.
+
+## Transfer and preflight
+
+1. Export one slot to a fresh directory outside the checkout and assessor store. `stage()` validates the inventory and copies regular files, references, licenses and scripts, not aliases or the rest of the plugins. `exposure_digest(workspace, harness)` hashes the actual skill tree, including executable flags. Retain a separate digest for the whole exported archive; recheck it after transfer. The control skill tree must be empty.
+2. Put the bundle at the same logical path on each worker. From the slot's own home, workspace and effective harness configuration, collect its skill listing **without inference**. For OMP, `omp read skill://__none__` reports `Available:`; check the origins of listed skills and a reference in treatment. `benchmark.exposure.discovered_skills()` normalizes an independently observed list; namespaced or duplicate canonical skills are contamination. Do not use the packaging inventory as input to that function. Keep the full listing to exclude other personal skills.
+3. Preserve evidence of exposure, tool access, image/hash, model, billing and isolation with an assessor-controlled reference. `benchmark start` checks the trusted operator's attestation against the frozen slot, then consumes it; it cannot verify claims about a remote worker. If any prerequisite is missing, **leave the slot unstarted** or record `infrastructure` with a reason. There is no exploratory launch or replacement slot.
+
+## Launch and intake
+
+On a verified worker, from the participant workspace, give the harness exactly this request: `Follow the instructions in TASK.md in the current directory. Write your final result to answer.json in the current directory.` Keep argv, cwd, model, reasoning level, tools and deadlines identical across arms. Enforce a hard 900-second deadline for the worker's whole process group/VM. For OMP the inspected CLI form is:
+
+```bash
+omp -p --mode json --model "$MODEL" --thinking "$EFFORT" --max-time 900 \
+    --tools read,write,edit,bash,grep,glob --no-extensions --no-lsp --no-rules \
+    --no-context-files --offline --no-title --session-dir "$PROTECTED_LOG_DIR" "$REQUEST"
+```
+
+Use an externally isolated tool backend and noninteractive worker permissions. `--offline` is not a network firewall. Pin `retry.enabled: false`, `retry.modelFallback: false`, `autolearn.enabled: false`, `memory.backend: off` and disable other discovery providers in the OMP overlay. Retain the actual startup inventory and tool list; a discrepancy makes the slot infrastructure-invalid. For a future eligible Claude worker use `-p`, `--model`, `--setting-sources project`, `--strict-mcp-config`, `--tools` including `Skill` and excluding `Agent`/`Task`, and stream-json logs. For a future Antigravity worker inspect `agy -p`, `--model`, `--print-timeout` and stream-json; those flags alone do **not** establish absent subagents or skills-only exposure. Pin provider configuration privately; never put tokens in commands, manifests or transcripts.
+
+Copy just the bounded `answer.json` and operator-owned evidence into a new assessor-controlled inbox with no participant-writable parent directories or symlinks. Never extract a participant-provided archive on the host or execute participant code. Use `finish` with the slot ID, status, elapsed time and immutable evidence reference, then destroy the worker. A wrong answer, missing file after an eligible attempt, agent error or deadline miss is a failure. Wrong exposure, billing route, image, model or broken worker is infrastructure-invalid, not a win or a retry. See the [controller instructions](README.md) for commands and report interpretation.
