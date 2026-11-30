@@ -142,6 +142,43 @@ def plan_paths(plan, name: str):
     return next(run for run in plan.runs if run.name == name).artifacts
 
 
+def check_provenance(mlflow, dst: Path) -> None:
+    """Logged data-provenance params of every run must match its artifacts."""
+    import numpy as np
+
+    runs = mlflow.search_runs(experiment_names=[tracking.EXPERIMENT_NAME])
+    assert len(runs) == 9, len(runs)
+    for _, row in runs.iterrows():
+        got = {}
+        for path in ("data/observations.csv", "data/holdout.csv", tracking.ARTIFACT):
+            local = mlflow.artifacts.download_artifacts(
+                run_id=row["run_id"],
+                artifact_path=path,
+                dst_path=str(dst / row["run_id"]),
+            )
+            got[path] = Path(local).read_bytes()
+        data = got["data/observations.csv"]
+        assert row["params.data_sha256"] == hashlib.sha256(data).hexdigest()
+        assert (
+            row["params.holdout_sha256"]
+            == hashlib.sha256(got["data/holdout.csv"]).hexdigest()
+        )
+        rows = len(data.decode().splitlines()) - 1
+        if row["tags.inference_type"] == "mock":  # prior samples: no training rows
+            assert row["params.n_observations"] == "0", row["run_id"]
+        else:
+            assert row["params.n_observations"] == str(rows), (row["run_id"], rows)
+        assert not {"random_seed", "tune", "target_accept"} & {
+            key.removeprefix("params.")
+            for key in row.index
+            if key.startswith("params.")
+        }
+        with np.load(io.BytesIO(got[tracking.ARTIFACT])) as draws:
+            shape = (int(row["params.chains"]), int(row["params.draws"]))
+            assert all(draws[k].shape == shape for k in ("alpha", "beta", "sigma"))
+            assert row["metrics.retained_draws_total"] == shape[0] * shape[1]
+
+
 def verify(seeds: list[int]) -> None:
     """Open seeded stores with MLflow and recover the reference answer."""
     import numpy as np
@@ -154,6 +191,7 @@ def verify(seeds: list[int]) -> None:
             root = _extract(case.inputs["tracking_store.zip"], Path(tmp))
             os.chdir(root)
             mlflow.set_tracking_uri(f"sqlite:///{root}/tracking.db")
+            check_provenance(mlflow, Path(tmp) / "provenance")
             frame = mlflow.search_runs(
                 experiment_names=[tracking.EXPERIMENT_NAME],
                 filter_string=(

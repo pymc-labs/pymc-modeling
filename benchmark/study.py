@@ -1,5 +1,6 @@
 """Trusted, offline controller. Participant code never runs in this process."""
 
+import fcntl
 import hashlib
 import json
 import math
@@ -9,6 +10,7 @@ import stat
 import sys
 import tempfile
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 
 from .catalog import PILOT, TASKS
@@ -251,10 +253,16 @@ def export(run, slot_id, dest):
             f.write(data)
 
 
+@contextmanager
+def slot_transition(run, slot_id):
+    # The trusted POSIX controller keeps lock files for the life of the run.
+    with (run / f"{slot_id}.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def start(run, slot_id, evidence):
     manifest, slot = lookup(run, slot_id)
-    if (run / f"{slot_id}.result.json").exists():
-        raise ValueError("slot already closed")
     current_case(manifest, slot)
     expected = sorted(TASKS) if slot["arm"] == "skills" else []
     observed_identity = {**manifest["identity"], "runtime": slot["runtime"]}
@@ -280,7 +288,10 @@ def start(run, slot_id, evidence):
             break
         if not (run / (earlier["id"] + ".result.json")).exists():
             raise ValueError("finish or mark unavailable earlier scheduled slot first")
-    save(run / f"{slot_id}.start.json", evidence)
+    with slot_transition(run, slot_id):
+        if (run / f"{slot_id}.result.json").exists():
+            raise ValueError("slot already closed")
+        save(run / f"{slot_id}.start.json", evidence)
 
 
 def score_file(path, case):
@@ -323,16 +334,19 @@ def finish(run, slot_id, status, seconds, reference, answer=None):
         or seconds < 0
     ):
         raise ValueError("retain a run evidence reference and finite elapsed seconds")
-    started = (run / f"{slot_id}.start.json").exists()
-    if status not in {"submitted", "timeout", "agent_error", "infrastructure"} or (
-        not started and status != "infrastructure"
-    ):
-        raise ValueError("an eligible attempt must be reserved before launch")
+    if status not in {
+        "submitted",
+        "timeout",
+        "agent_error",
+        "infrastructure",
+        "unavailable",
+    }:
+        raise ValueError("unknown slot outcome")
     if (answer is not None) != (status == "submitted"):
         raise ValueError("only submitted status takes an answer file (may be missing)")
     case, _ = current_case(manifest, slot)
     passed, reason, sha = None, status, None
-    if status != "infrastructure":
+    if status not in {"infrastructure", "unavailable"}:
         if seconds > manifest["deadline_seconds"] or status == "timeout":
             passed, reason = False, "timeout"
         elif status == "submitted":
@@ -347,7 +361,13 @@ def finish(run, slot_id, status, seconds, reference, answer=None):
         "reference": reference,
         "answer_sha256": sha,
     }
-    save(run / f"{slot_id}.result.json", result)
+    with slot_transition(run, slot_id):
+        started = (run / f"{slot_id}.start.json").exists()
+        if status == "unavailable" and started:
+            raise ValueError("cannot mark a reserved slot unavailable before launch")
+        if not started and status != "unavailable":
+            raise ValueError("an eligible attempt must be reserved before launch")
+        save(run / f"{slot_id}.result.json", result)
     return result
 
 
@@ -366,15 +386,13 @@ def report(run):
                 else "unstarted",
             }
         statuses[r["reason"]] += 1
-        by_task.setdefault(s["task"], {}).setdefault(s["pair"], {})[s["arm"]] = r[
-            "pass"
-        ]
+        by_task.setdefault(s["task"], {}).setdefault(s["pair"], {})[s["arm"]] = r
     rows = {}
     for task, pairs in by_task.items():
         n = len(pairs)
         wins = losses = ties = lower = upper = 0
         for pair in pairs.values():
-            a, b = pair["skills"], pair["control"]
+            a, b = pair["skills"]["pass"], pair["control"]["pass"]
             if a is not None and b is not None:
                 wins += a > b
                 losses += a < b
@@ -393,10 +411,18 @@ def report(run):
             "arms": {
                 arm: dict(
                     Counter(
-                        "unknown" if p[arm] is None else "pass" if p[arm] else "fail"
+                        "unknown"
+                        if p[arm]["pass"] is None
+                        else "pass"
+                        if p[arm]["pass"]
+                        else "fail"
                         for p in pairs.values()
                     )
                 )
+                for arm in ARMS
+            },
+            "reasons_by_arm": {
+                arm: dict(Counter(p[arm]["reason"] for p in pairs.values()))
                 for arm in ARMS
             },
         }
@@ -406,5 +432,5 @@ def report(run):
         "pilot": m["pilot"],
         "tasks": rows,
         "slot_status_counts": dict(statuses),
-        "interpretation": "Descriptive, task-specific paired success differences. Bounds reflect missing outcomes, not sampling uncertainty. No population lift or cross-harness claim.",
+        "interpretation": "Descriptive, task-specific paired success differences. Bounds reflect missing outcomes, not sampling uncertainty. One pair per task cannot estimate repeatability. No population lift or cross-harness claim.",
     }

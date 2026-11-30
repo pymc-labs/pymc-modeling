@@ -283,9 +283,15 @@ def _pool_case(seed):
             "rich": sizes.index(next(s for s in sizes if s >= 14)),
         }
         spec = {"sigma": sigma, "m0": m0, "s0": s0, "tau_scale": tau_scale}
-        probe = {r: (k, 0.0) for r, k in roles.items()} | {"new": (None, 0.0)}
+        # Decision cutoffs are policy values in hours, drawn around the public
+        # prior mean before any posterior summary exists; the case is kept only
+        # if every resulting exceedance probability is informative.
+        thresholds = {
+            r: round(m0 + rng.uniform(-10.0, 10.0), 1) for r in (*roles, "new")
+        }
+        probe = {r: (k, thresholds[r]) for r, k in roles.items()}
+        probe["new"] = (None, thresholds["new"])
         ref = _pool_reference(ybar, sizes, spec, probe)
-        thresholds = {r: round(v["mean"] + 0.5 * v["sd"], 1) for r, v in ref.items()}
         # Plausible wrong approaches must be separated from the reference.
         k = roles["sparse"]
         pooled = sum(s * y for s, y in zip(sizes, ybar)) / sum(sizes)
@@ -303,6 +309,7 @@ def _pool_case(seed):
             and pool_gap >= 0.3
             and latent_gap >= 0.12
             and abs(sd_no_tau - ref["new"]["sd"]) / ref["new"]["sd"] >= 0.2
+            and all(0.1 <= r["p_exceed"] <= 0.9 for r in ref.values())
         ):
             break
     else:  # pragma: no cover - deterministic generator exhausted its search
@@ -477,6 +484,38 @@ def _gamma_alpha(mean, q95):
     return _bisect(lambda a: _gammainc(a, a * ratio) - 0.95, 0.02, 5000.0, 300)
 
 
+def _gamma_implied_event(mean, q95, event):
+    """Event probability implied by submitted Gamma parameters, or None.
+
+    For a given mean and 95th percentile the shape equation can have two
+    positive roots (a moderate-shape one and a very small-shape one), so the
+    submission is not compared with one reference root. It is accepted when its
+    own parameters reproduce both statements; the reported event probability
+    must then be the one those same parameters imply.
+    """
+    threshold, direction = event
+
+    def implied(params):
+        alpha, beta = params["alpha"], params["beta"]
+        if not (_is_num(alpha) and _is_num(beta) and alpha > 0 and beta > 0):
+            return None
+        try:
+            if abs(alpha / beta - mean) > _ELICIT_RTOL * mean:
+                return None
+            # The CDF is monotone, so 0.95 between its values at q95 * (1 -/+ rtol)
+            # means the submitted 95th percentile is within rtol of the statement.
+            low = _gammainc(alpha, beta * q95 * (1 - _ELICIT_RTOL))
+            high = _gammainc(alpha, beta * q95 * (1 + _ELICIT_RTOL))
+            if not low <= 0.95 <= high:
+                return None
+            cdf = _gammainc(alpha, beta * threshold)
+        except (OverflowError, ValueError, ZeroDivisionError):
+            return None  # parameters outside the numerically meaningful range
+        return cdf if direction == "below" else 1.0 - cdf
+
+    return implied
+
+
 def _beta_k(mean, threshold, tail):
     def f(k):
         return 1.0 - _betainc(mean * k, (1 - mean) * k, threshold) - tail
@@ -600,7 +639,7 @@ def _quantity_gamma(rng, qid):
         "parameters": {"alpha": alpha, "beta": beta},
         "event_probability": 1 - _gammainc(alpha, beta * t),
     }
-    return spec, ref, {"alpha": (0.0, _ELICIT_RTOL), "beta": (0.0, _ELICIT_RTOL)}
+    return spec, ref, _gamma_implied_event(scale * m_s, scale * q_s, (t, "above"))
 
 
 def _quantity_beta(rng, qid):
@@ -725,7 +764,11 @@ def _elicitation_case(seed):
         'number} and an inconsistent one is {"status": "inconsistent"} with no '
         "other fields. Use plain JSON numbers. Tolerances: parameters within 1% "
         "(Normal mu within 1% of sigma; LogNormal mu within 0.01), event "
-        "probability within 0.005."
+        "probability within 0.005. For a Gamma, the mean and 95th percentile can "
+        "be matched by two different positive (alpha, beta) pairs (one with a very "
+        "small shape); either is accepted if its mean and 95th percentile are each "
+        "within 1% of the statements, and `event_probability` must then be the "
+        "event probability implied by the parameters you report."
     )
 
     def grade(submitted):
@@ -753,8 +796,16 @@ def _elicitation_case(seed):
                 or params.keys() != ref["parameters"].keys()
             ):
                 return False
+            tol = tolerances[qid]
+            if callable(tol):
+                implied = tol(params)
+                if implied is None or not close(
+                    row["event_probability"], implied, _ELICIT_TOL_EVENT
+                ):
+                    return False
+                continue
             for name, value in ref["parameters"].items():
-                atol, rtol = tolerances[qid][name]
+                atol, rtol = tol[name]
                 if not close(params[name], value, atol, rtol):
                     return False
             if not close(
@@ -1108,6 +1159,19 @@ def _poisson_draw(rng, lam):
         k += 1
 
 
+_HMM_SUM_TOL = 0.002  # rounding slack on a state vector's total, not on entries
+
+
+def _is_prob_vector(v):
+    """A 3-vector of numbers in [0, 1] summing to 1 within the rounding slack."""
+    return (
+        isinstance(v, list)
+        and len(v) == _HMM_STATES
+        and all(_is_num(x) and 0.0 <= x <= 1.0 for x in v)
+        and abs(sum(v) - 1.0) <= _HMM_SUM_TOL
+    )
+
+
 def _hmm_case(seed):
     kind = "poisson" if seed % 2 == 0 else "normal"
     for attempt in range(500):
@@ -1276,8 +1340,11 @@ def _hmm_case(seed):
         '{"smoothed": {"<t>": [p0, p1, p2], ...}, "forecast": {"state": '
         '[p0, p1, p2], "event_probability": number}, "log_marginal_likelihood": '
         "number} where `<t>` are the time labels (as strings) from "
-        "`smoothing_times`. Tolerances: probabilities within 0.003 (vectors must "
-        "sum to about 1), log marginal likelihood within 0.02."
+        "`smoothing_times`. Tolerances: probabilities within 0.003; log marginal "
+        "likelihood within 0.02. Every state vector (each smoothed vector and the "
+        "forecast state) must be a probability vector: three numbers, each in "
+        "[0, 1], summing to 1 within 0.002 (to allow rounding of the reported "
+        "digits); `event_probability` must also lie in [0, 1]."
     )
 
     obs_rows = [(t + 1, "" if y is None else y) for t, y in enumerate(ys)]
@@ -1295,6 +1362,18 @@ def _hmm_case(seed):
             "state",
             "event_probability",
         }:
+            return False
+        if not isinstance(smoothed_in, dict) or smoothed_in.keys() != (
+            reference["smoothed"].keys()
+        ):
+            return False
+        if not all(_is_prob_vector(v) for v in smoothed_in.values()):
+            return False
+        if not (
+            _is_prob_vector(forecast_in["state"])
+            and _is_num(forecast_in["event_probability"])
+            and 0.0 <= forecast_in["event_probability"] <= 1.0
+        ):
             return False
         return (
             close(smoothed_in, reference["smoothed"], 3e-3)
