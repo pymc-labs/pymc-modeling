@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from . import study
@@ -29,6 +30,22 @@ def main():
         action="store_true",
         help="fixed two-workflow artifact study; requires --seed 0",
     )
+    p.add_argument(
+        "--supplied",
+        action="store_true",
+        help="24-slot matched experiment with the relevant skill supplied directly; no native discovery",
+    )
+    p = commands.add_parser(
+        "first-message",
+        help="write the exact supplied-study first user message as UTF-8 bytes",
+    )
+    p.add_argument("run", type=Path)
+    p.add_argument("slot")
+    p = commands.add_parser(
+        "blind-packet",
+        help="assessor-only arm-blinded outcomes for qualitative diagnosis",
+    )
+    p.add_argument("run", type=Path)
     p = commands.add_parser(
         "export",
         help="assemble ONE participant workspace; transfer it to a separate worker",
@@ -89,7 +106,13 @@ def main():
                     a.tasks,
                     a.pilot,
                     a.handoff,
+                    a.supplied,
                 )
+            case "first-message":
+                sys.stdout.buffer.write(study.first_message(a.run, a.slot))
+                return
+            case "blind-packet":
+                out = study.blind_packet(a.run)
             case "export":
                 study.export(a.run, a.slot, a.destination)
                 out = {"prepared": str(a.destination)}

@@ -30,6 +30,8 @@ A successful package check is not live exposure. No harness/model calls were mad
 
 On a verified worker, use the request for its assigned protocol. For the original science-only protocol: `Follow the instructions in TASK.md in the current directory. Write your final result to answer.json in the current directory.` For an approved handoff study: `Follow TASK.md and return the requested files.` Keep argv, cwd, model, reasoning level, tools and deadlines identical across arms. Enforce a hard 900-second deadline for the worker's whole process group/VM. For OMP the inspected CLI form is:
 
+For the [supplied-instructions diagnostic](README.md#supplied-instructions-diagnostic), do not use either stock request below or stage a native skill root. Both arms have empty catalogs. Use the exact bytes from `benchmark first-message`, verify the transferred neutral reference tree independently, and retain matched system prompts, tools and dispatch evidence. The stock OMP route is not qualified for this study.
+
 ```bash
 omp -p --mode json --model "$MODEL" --thinking "$EFFORT" --max-time 900 \
     --tools read,write,edit,bash,grep,glob --no-extensions --no-lsp --no-rules \
