@@ -1,0 +1,9 @@
+{
+  "name": "pymc-core",
+  "author": {
+    "name": "PyMC Labs",
+    "url": "https://www.pymc-labs.com"
+  },
+  "homepage": "https://www.pymc.io",
+  "repository": "https://github.com/pymc-labs/pymc-modeling"
+}

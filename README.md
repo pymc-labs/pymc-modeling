@@ -1,175 +1,155 @@
-# pymc-modeling
+# PyMC Labs Plugin Ecosystem (`pymc-modeling`)
 
-Agent skills for Bayesian modeling with PyMC, PyTensor and ArviZ, and experiment
-tracking with MLflow. Each skill is a folder of instructions and focused references in the
-[Agent Skills format](https://agentskills.io/specification).
+A multi-plugin, multi-harness marketplace of agent **skills**, **lifecycle hooks**, **slash commands**, **specialized subagents**, and **rules** for Bayesian modeling across the PyMC ecosystem—compatible with **Claude Code**, **Antigravity**, and the **Agent Skills CLI (`npx skills add`)**.
 
-## Skills
+Every skill follows the [Agent Skills specification](https://agentskills.io/specification) and includes its own `LICENSE` for standalone distribution.
+
+## Plugins & Skills
+
+Install only the modular plugin(s) you need, or install the complete bundle.
+
+### `pymc-core` (`6.4.0` — PyMC `6.4+`, PyTensor `3.3+`, ArviZ `1.3+` DataTree, `pymc-extras 0.16+`, Bambi, nutpie)
 
 | Skill | Use it for |
 |---|---|
-| [pymc-modeling](skills/pymc-modeling/SKILL.md) | Model specification, inference, predictions, specialized model families and pymc-extras workflows |
-| [prior-elicitation](skills/prior-elicitation/SKILL.md) | Prior selection, elicitation, predictive checks and shrinkage |
-| [arviz-diagnostics](skills/arviz-diagnostics/SKILL.md) | MCMC diagnostics, predictive checks, LOO and model comparison |
-| [pytensor-workflows](skills/pytensor-workflows/SKILL.md) | Symbolic graphs, shapes, compilation, gradients and custom Ops |
-| [pymc-mlflow](skills/pymc-mlflow/SKILL.md) | MLflow experiment tracking, DataTree artifacts, PyMC-Marketing autologging and MMM persistence |
+| [pymc-modeling](plugins/pymc-core/skills/pymc-modeling/SKILL.md) | Model specification, likelihoods, hierarchies, GPs, time series, mixtures, BART, splines, sampling, predictions, and SBC |
+| [pymc-extras](plugins/pymc-core/skills/pymc-extras/SKILL.md) | Exact/Laplace marginalization, Pathfinder/Laplace/DADVI/INLA, state-space & ETS models, specialized distributions, `Prior`/`ModelBuilder`, VIP |
+| [bambi-modeling](plugins/pymc-core/skills/bambi-modeling/SKILL.md) | Formula-based GLMs, hierarchical & distributional models, `bmb.Prior`, `bmb.predict`, `bmb.interpret` |
+| [nutpie-sampling](plugins/pymc-core/skills/nutpie-sampling/SKILL.md) | Rust-accelerated NUTS sampling (`Numba`/`JAX` backends), low-rank mass-matrix adaptation, divergence debugging |
+| [prior-elicitation](plugins/pymc-core/skills/prior-elicitation/SKILL.md) | Expert quantiles, PreliZ (`maxent`/`quartile`), prior predictive checks, power scaling, horseshoe & R2D2 shrinkage |
+| [arviz-diagnostics](plugins/pymc-core/skills/arviz-diagnostics/SKILL.md) | DataTree diagnostics (divergences, rank R-hat, bulk/tail ESS, MCSE), PPCs, PSIS-LOO/ELPD, Pareto-k, stacking |
+| [pytensor-workflows](plugins/pymc-core/skills/pytensor-workflows/SKILL.md) | Symbolic shapes, broadcasting, numerics, RNG state, compilation/profiling, custom Ops, JAX/PyTorch/MLX lowering |
+
+Includes dual-harness hooks (`env-probe`, `code-guard`, `workflow-guard`), commands (`/pymc-core:diagnose`, `/pymc-core:prior-check`, `/pymc-core:env-check`), and subagents (`model-reviewer`, `diagnostics-auditor`).
+
+### `pymc-marketing` (`1.2.0` — PyMC-Marketing `1.2.x`, PyMC `>=6.3.1,<6.4.0`)
+
+| Skill | Use it for |
+|---|---|
+| [pymc-marketing-mmm](plugins/pymc-marketing/skills/pymc-marketing-mmm/SKILL.md) | Standard & multidimensional MMM, adstock/saturation, lift-test calibration, ROAS/mROAS, `BudgetOptimizer`, native persistence |
+| [pymc-marketing-clv](plugins/pymc-marketing/skills/pymc-marketing-clv/SKILL.md) | BTYD (`BG/NBD`, `MBG/NBD`, `Pareto/NBD`, `GammaGamma`), contractual `sBG` retention, `BassModel` diffusion, RFM holdouts |
+| [pymc-marketing-choice](plugins/pymc-marketing/skills/pymc-marketing-choice/SKILL.md) | Discrete choice (`MNLogit`, `NestedLogit`, `MixedLogit`, `MaxDiff`, `ConsiderationSet`, Bayesian `BLP`) and `MVITS` product incrementality |
+| [pymc-marketing-causal](plugins/pymc-marketing/skills/pymc-marketing-causal/SKILL.md) | Causal DAGs in MMM (`CausalGraphicalModel`), `TBFPC` causal discovery, confounders/mediators/colliders, endogeneity |
+
+Includes marketing-aware hooks, `/pymc-marketing:mmm-audit`, and the `mmm-reviewer` subagent.
+
+### `causalpy` (`1.0.0`)
+
+| Skill | Use it for |
+|---|---|
+| [causalpy-inference](plugins/causalpy/skills/causalpy-inference/SKILL.md) | Quasi-experimental Bayesian causal inference (DiD, Synthetic Control, ITS, RD/RKD, IV, ANCOVA) and placebo/sensitivity checks |
+
+Includes `/causalpy:causal-check` and the `causal-reviewer` subagent.
+
+### `pymc-mlops` (`1.0.0`)
+
+| Skill | Use it for |
+|---|---|
+| [pymc-mlflow](plugins/pymc-mlops/skills/pymc-mlflow/SKILL.md) | MLflow experiment tracking, DataTree NetCDF artifacts, `pymc_marketing.mlflow` autologging, and native MMM persistence |
+
+## Lifecycle Hooks & Guardrails
+
+`pymc-core` and `pymc-marketing` ship stdlib-only Python lifecycle hooks that automatically adapt to both **Claude Code** (`hooks/hooks.json`, snake_case payloads) and **Antigravity** (root `hooks.json`, camelCase payloads):
+
+1. **`env-probe` (`SessionStart`):** Read-only `importlib.metadata` probe of your workspace's Python environment (never imports PyMC or installs packages). Injects installed versions and API-era notes (e.g., ArviZ 1.x DataTree vs `<1.0`, PyMC-Marketing `1.2.0` PyMC `<6.4` pin).
+2. **`code-guard` (`PreToolUse` + `PostToolUse` / `PostInvocation`):**
+   - Prompts for confirmation before shell commands install or modify PyMC ecosystem packages.
+   - Runs fast stdlib AST checks on edited PyMC Python files (`pymc_experimental`, `pm.find_constrained_prior`, missing `random_seed`, undeclared `dims`, ArviZ 1.x attribute access, PyMC-Marketing 1.2 `original_scale` pyfunc & `autolog()` persistence caveats) plus optional `ruff check`.
+3. **`workflow-guard` (`PostToolUse` + `Stop`):** Tracks MCMC fit runs and nudges **at most once** before concluding if divergences, rank R-hat, and ESS were not inspected.
+
+### Configuring or Opting Out of Hooks
+
+- `PYMC_HOOK_ENV_PROBE=0` — disable `SessionStart` environment detection.
+- `PYMC_HOOK_ALLOW_INSTALL=1` — disable `PreToolUse` package-install prompts.
+- `PYMC_WORKFLOW_GUARD_MODE=off` — disable the `Stop` diagnostic nudge.
+- In Antigravity, individual hooks can also be disabled via `"enabled": false` in `hooks.json` or plugins toggled via `config.json`.
 
 ## Install
 
-### Local checkout
+### Claude Code (Plugin Marketplace)
 
-From the repository root, use the [Skills CLI](https://github.com/vercel-labs/skills):
-
-```bash
-npx skills add .
-```
-
-Choose the skills and agents you want.
-
-For a local Claude Code managed bundle, run these commands from the repository
-root inside Claude Code:
-
-```text
-/plugin marketplace add ./
-/plugin install pymc-modeling@pymc-modeling
-```
-
-This local installation does not require the renamed marketplace to be published.
-Use a clean checkout for this installation: Claude Code can copy untracked
-files too, including a maintainer's `.pixi/` environments.
-
-Or copy individual directories from `skills/` into your agent's supported skills
-location. Keep the whole directory, including references, any scripts and `LICENSE`.
-No custom installer or running service is required.
-
-### Published repository (publication required)
-
-Use the following commands only after the matching skills and marketplace
-manifest have been published to `pymc-labs/pymc-modeling`. The published manifest
-must name both the marketplace and its plugin `pymc-modeling`. Until then, use
-the local-checkout instructions above. Local validation does not establish remote
-availability or successful remote plugin installation.
-
-For the Skills CLI:
-
-```bash
-npx skills add pymc-labs/pymc-modeling
-```
-
-For a Claude Code managed bundle:
+From a published checkout (`pymc-labs/pymc-modeling`) or local checkout (`./`):
 
 ```text
 /plugin marketplace add pymc-labs/pymc-modeling
-/plugin install pymc-modeling@pymc-modeling
+/plugin install pymc-core@pymc-modeling
+/plugin install pymc-marketing@pymc-modeling
+/plugin install causalpy@pymc-modeling
+/plugin install pymc-mlops@pymc-modeling
 ```
 
-Choose either the plugin or the Skills CLI/manual installation, not both, to
-avoid duplicate skills.
+Convenience and backwards-compatible bundles are also available:
 
-## Use
+```text
+/plugin install pymc-all@pymc-modeling        # All skills across all plugins
+/plugin install pymc-modeling@pymc-modeling   # Backwards-compatible core + mlops alias
+```
 
-Ask your agent to perform a relevant task, or invoke the skill by name using
-your agent's skill mechanism. For example:
+> Use a clean git checkout when installing locally from `./`, as Claude Code copies untracked files (such as `.pixi/`).
 
-- “Build a hierarchical model for these grouped observations.”
-- “Check whether these priors imply plausible outcomes.”
-- “Diagnose this posterior and assess whether LOO is reliable.”
-- “Find the shape or gradient error in this PyTensor graph.”
-- “Use pymc-extras to marginalize latent states or fit and forecast a structural time series.”
+### Antigravity
 
-Current modeling guidance uses the [checked stack](skills/pymc-modeling/references/pymc-extras.md#resolve-compatibility-before-choosing-an-api) and ArviZ's DataTree API.
-References retain explicitly named older-release cautions where they help existing projects. Check each reference's version scope.
+This repository includes `.agents/plugins.json` pointing to `plugins/`, and every plugin under `plugins/<name>/` provides native `plugin.json`, root `hooks.json` (where applicable), `rules/AGENTS.md`, and `skills/`.
 
-Use the consuming project's compatible Python environment.
-Optional packages support only the workflows that need them.
-Do not replace a working environment just to install these instructions.
+To register globally in `~/.gemini/config/plugins.json`:
 
-The [MLflow skill](skills/pymc-mlflow/SKILL.md) supports ordinary PyMC tracking
-without PyMC-Marketing. Its optional integration examples target PyMC-Marketing
-1.2.0, which requires PyMC `>=6.3.1,<6.4.0` and ArviZ `>=1.2.0,<2.0`, plus a
-separate MLflow installation. Saving posterior artifacts, restoring native
-models and registering MMM prediction wrappers are distinct from deploying a
-service; the references make those boundaries explicit.
+```json
+{
+  "entries": [
+    { "path": "/path/to/pymc-modeling/plugins" }
+  ]
+}
+```
 
-The generic [MLflow tracking example](skills/pymc-mlflow/references/tracking.md) records its verified stack and compatibility limits.
+Or enable/disable individual plugins (`pymc-core`, `pymc-marketing`, `causalpy`, `pymc-mlops`) in Antigravity's plugin settings.
 
-PyMC-Marketing 1.2.0's built-in MMM pyfunc prediction route forwards an unsupported
-`original_scale` argument. The [MMM reference](skills/pymc-mlflow/references/mmm-persistence.md)
-documents this reproduced upstream limitation and the working native
-restoration/prediction route; wrapper registration is not a serving guarantee.
+### Agent Skills CLI (`npx skills add`)
 
-The [pymc-extras guide](skills/pymc-modeling/references/pymc-extras.md) routes to
-inference, exact/approximate marginalization, specialized distributions,
-state-space forecasting, prior factories and model-building tools. Its examples
-distinguish supported recovery from approximation error.
-Inspect installed APIs when adapting them to another release.
-
-## Release versions
-
-Release tags use `vMAJOR.MINOR.PATCH`.
-`MAJOR.MINOR` identifies the primary target PyMC series.
-`PATCH` tracks revisions to this plugin, not the PyMC patch release.
-
-For example, `v6.4.1` can revise the skills for the PyMC 6.4 series.
-The [compatibility guide](skills/pymc-modeling/references/pymc-extras.md#resolve-compatibility-before-choosing-an-api) records exact checked versions and dependency bounds.
-Individual references retain their stated compatibility limits.
-
-The marketplace and plugin versions match the release tag without its `v` prefix.
-
-## Maintainer checks
-
-These checks exercise the educational custom Op and its CPU backends, not the
-full set of modeling examples or accelerator hardware. They do not install
-anything into a consuming project's environment.
-
-Use Pixi 0.83.0 or newer for the platform-specific glibc declaration.
-
-See the [checked stack and dependency bounds](skills/pymc-modeling/references/pymc-extras.md#resolve-compatibility-before-choosing-an-api) for the extras environment and the shared PyTensor version.
-
-The Linux test environments require glibc 2.35 or newer. From this repository:
+Install individual skills into any Agent Skills-compatible client (Cursor, Codex, OpenCode, Claude Code, etc.):
 
 ```bash
+npx skills add pymc-labs/pymc-modeling
+# or from a local checkout:
+npx skills add .
+```
+
+Choose either a plugin installation or the Skills CLI/manual copy for a given skill—not both—to avoid duplicate skill entries.
+
+## Compatibility & Versioning
+
+- **Marketplace releases** use SemVer (`v7.0.0`, `v7.1.0`, ...).
+- **Plugins** carry decoupled versions matched to their primary upstream stack:
+  - `pymc-core`: tracks PyMC `6.4.x` (`pymc-extras 0.16.x`, ArviZ `1.3+`, Bambi, nutpie).
+  - `pymc-marketing`: tracks PyMC-Marketing `1.2.x` (which upstream pins to PyMC `>=6.3.1,<6.4.0`).
+  - `causalpy` & `pymc-mlops`: independent SemVer.
+- Always use the consuming project's compatible Python environment. Never override dependency pins merely to load a skill or hook.
+
+See the [checked stack and dependency bounds](plugins/pymc-core/skills/pymc-extras/references/pymc-extras.md#resolve-compatibility-before-choosing-an-api) for the core/extras environment and [PyMC-Marketing autologging](plugins/pymc-mlops/skills/pymc-mlflow/references/marketing.md) for the MLflow/Marketing stack.
+
+## Maintainer Checks
+
+Shared hook code lives in `shared/pymc_hooks/` and is vendored into each hook-enabled plugin (`plugins/pymc-core/hooks/scripts/` and `plugins/pymc-marketing/hooks/scripts/`) so every plugin directory remains self-contained when copied into plugin caches.
+
+```bash
+# Sync vendored hook scripts after editing shared/pymc_hooks/
+python3 scripts/sync_plugins.py
+python3 scripts/sync_plugins.py --check
+
+# Run manifest, link, frontmatter, and dual-harness hook contract tests
+python3 -m unittest tests/test_plugins.py tests/test_hooks.py
+# Or with Pixi:
+pixi run --locked test-plugins
+pixi run --locked check
+pixi run --locked check-sync
+
+# Existing PyTensor custom-Op backend matrix (requires Pixi >=0.83.0 on Linux glibc >=2.35)
 pixi run --locked test
 pixi run --locked -e jax test -m jax
 pixi run --locked -e pytorch test -m pytorch
 pixi run --locked -e mlx test -m mlx
 ```
 
-For the compatible PyMC Extras stack without changing the default environment:
-
-```bash
-pixi install --locked -e extras
-pixi run --locked -e extras python -c "import pymc_extras; print(pymc_extras.__version__)"
-```
-
-This environment includes histogram and grouped NetCDF support for executing the
-extras reference examples. The existing pytest suite does not validate all extras
-features; runtime checks of documented examples do not establish scientific
-adequacy or accelerator compatibility.
-
-The default environment checks the base Op and Numba; other backend tests skip
-when their optional packages are absent. The named environments install the
-corresponding backend, with CPU-only PyTorch and MLX packages. `pixi.lock` records
-exact resolved versions, and each pytest session prints the versions actually
-exercised. Tests compare values to SciPy and weighted derivatives and curvature
-to analytic references, and check support boundaries and input errors.
-
-The GitHub Actions workflow runs the four custom-Op test environments with the lockfile,
-not the optional extras examples.
-Use `pixi run --locked check` to lint tests and skill scripts.
-Use `pixi run --locked format` for regression-test formatting.
-These maintainer tools are not needed to install or use the skills.
-
-The MLflow references contain standalone Python examples for manual tracking,
-autologging and native MMM/CLV restoration; they are not covered by the custom-Op
-pytest suite. Execute them in separate processes and disposable working
-directories with their version-matched dependencies. Their checks exercise
-artifact content, searchable metadata and restored predictions, not scientific
-adequacy. The MMM reference separates its intentional upstream-failure
-reproduction from the successful native and local-registry examples.
-
 ## License
 
-Adapted from [pymc-labs/pymc-modeling](https://github.com/pymc-labs/pymc-modeling/tree/b41e66104685ba06fce89091cf0706e9bc21872e).
-Licensed under [MIT](LICENSE). Each skill includes the same license for
-standalone distribution, including the original PyMC Labs copyright notice.
+Adapted from [pymc-labs/pymc-modeling](https://github.com/pymc-labs/pymc-modeling).
+Licensed under [MIT](LICENSE). Each skill includes the same `LICENSE` file for standalone distribution, including the PyMC Labs copyright notice.

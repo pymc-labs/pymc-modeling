@@ -5,8 +5,11 @@ platforms = [{ platform = "linux-64", glibc = "2.35" }]
 
 [tasks]
 test = "pytest"
-check = "ruff check tests skills"
-format = "ruff format tests"
+test-plugins = "pytest tests/test_plugins.py tests/test_hooks.py"
+sync-plugins = "python3 scripts/sync_plugins.py"
+check-sync = "python3 scripts/sync_plugins.py --check"
+check = "ruff check tests shared scripts plugins"
+format = "ruff format tests shared scripts"
 
 [dependencies]
 python = ">=3.13,<3.15"
