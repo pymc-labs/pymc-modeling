@@ -412,9 +412,9 @@ def start(run, slot_id, evidence):
         save(run / f"{slot_id}.start.json", evidence)
 
 
-def _score_answer(path, case, track_selection):
+def _score_answer(path, case, track_selection, reader=handoff.read_submission):
     # Only the operator-selected regular answer file crosses the trust boundary.
-    raw, error = handoff.read_submission(path, MAX_ANSWER)
+    raw, error = reader(path, MAX_ANSWER)
     selection = "unobserved"
     if error:
         return (
@@ -471,6 +471,11 @@ def finish(run, slot_id, status, seconds, reference, answer=None, handoff_file=N
     }:
         raise ValueError("unknown slot outcome")
     extended = manifest["protocol"] in (2, 3)
+    reader = (
+        handoff.observe_submission
+        if manifest["protocol"] == 3
+        else handoff.read_submission
+    )
     if handoff_file is not None and (not extended or status != "submitted"):
         raise ValueError("only a submitted handoff study slot takes a handoff file")
     if (answer is not None and status != "submitted") or (
@@ -487,7 +492,7 @@ def finish(run, slot_id, status, seconds, reference, answer=None, handoff_file=N
         elif status == "submitted":
             if extended:
                 passed, reason, sha, selection = _score_answer(
-                    answer, case, track_selection
+                    answer, case, track_selection, reader
                 )
             else:
                 passed, reason, sha = score_file(answer, case)
@@ -507,26 +512,17 @@ def finish(run, slot_id, status, seconds, reference, answer=None, handoff_file=N
         if not slot["handoff_applicable"]:
             artifact = handoff.record(None, "not_applicable")
         elif status == "submitted" and seconds <= manifest["deadline_seconds"]:
-            artifact = handoff.assess(slot["task"], slot["seed"], handoff_file, case)
+            artifact = handoff.assess(
+                slot["task"], slot["seed"], handoff_file, case, reader=reader
+            )
         else:
             artifact = handoff.record(passed, reason)
         result["handoff"] = artifact
         if manifest["protocol"] == 3:
             absence = None
-            if (
-                not slot["handoff_applicable"]
-                and status == "submitted"
-                and handoff_file is not None
-            ):
-                # Check the actual inbox leaf, not whether the operator passed a null path.
-                try:
-                    handoff_file.lstat()
-                except FileNotFoundError:
-                    absence = True if handoff_file.parent.is_dir() else None
-                except OSError:
-                    pass
-                else:
-                    absence = False
+            if not slot["handoff_applicable"] and status == "submitted":
+                _, observed = handoff.observe_submission(handoff_file)
+                absence = {"missing": True, "present": False}.get(observed)
             result["joint"] = content_results.joint(
                 result, artifact, slot["handoff_applicable"], absence
             )
