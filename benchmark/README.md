@@ -1,0 +1,57 @@
+# Do discoverable skills improve PyMC ecosystem decisions?
+
+Give two fresh agents the same scientific problem, tools and runtime. In one workspace make the thirteen complete canonical skills discoverable; in the other, provide none. Score the returned result against the scientific objective, **whether or not the agent opened a skill**. Do not install the marketplace bundle: hooks, commands and subagents constitute a different treatment. The historical five-task injected-prompt benchmark is not a baseline for this protocol.
+
+## What is measured
+
+One seeded workflow per canonical skill; `python -m benchmark list` is the executable inventory. Inputs and answers change by seed. Each request specifies its data, assumptions, quantities, units, decision margins and JSON answer format. Library use is available, not a grading criterion. A correct analytic solution and an adequate numerical approximation can both pass. This measures ability to **use ecosystem knowledge to solve these problems**, not frequency of library calls, agent coding style, preference for a skill, or package performance.
+
+| Area | Outcomes, not keywords |
+|---|---|
+| PyMC, priors, Bambi, Extras | Partially pooled and new-group predictions; prior calibration on the observable scale; group-aware formula-model response predictions; latent-state recovery and forecasting. |
+| ArviZ, nutpie, PyTensor | Identify unreliable inference, select a sampler against a precision/cost constraint, diagnose and correct a shaped derivative numerically. |
+| Marketing and CausalPy | Feasible MMM allocation under uncertainty, cohort-aware customer value, substitution in changing choice sets, distinguish causal identification from association, estimate an intervention contrast and assess the control design. |
+| MLflow | Retrieve the right run artifact under explicit provenance constraints and reproduce its prediction, not simply quote a run name. |
+
+A task is a probe, not exhaustive validation of that library. Today's prompts, graders and reference answers are public in this repository. The **seeded instances and assessor files must remain inaccessible to the worker**. New seeds reduce memorization of individual numbers; they do not rule out prior exposure to these task families. Rotate/add task families before interpreting long-term trends; never compare changing graders as if they were the same suite.
+
+## Run an evaluation
+
+Use Python 3.13+ in a project environment from the root of this checkout (e.g. prefix the examples with `pixi run --locked`). The controller has no model credentials and never launches a model or executes a submission. The operator provisions a separate disposable participant worker: see [Worker provisioning and native discovery](WORKERS.md) **before reserving a slot**. Never give the worker a checkout, controller path, grader, another worker's outputs, API keys, user-level skills, or network access to benchmark source. A worker directory on this same workstation is not isolation.
+
+1. Freeze the design **before** running either arm. Use a fresh assessor-private directory, a private random study seed, and a JSON identity file with exactly these fields. Values below describe what to record; use the actual immutable identities, not these descriptions.
+
+   ```json
+   {"harness":"claude", "harness_version":"exact CLI version", "model":"exact resolved model ID", "runtime":"worker image digest including participant package lock", "tool_policy":"digest of worker tool, permission and isolation policy", "billing_route":"confirmed subscription-only account/route, no credentials"}
+   ```
+
+   ```bash
+   python -m benchmark plan /private/study /private/identity.json --seed 321 --pilot
+   python -m benchmark export /private/study s0001 /transfer/worker-1
+   ```
+
+   `--pilot` schedules one prior-elicitation and one CausalPy pair, alternating which arm goes first: four slots, one harness, model and billing route. Pin each task's compatible runtime in `identity.runtime` (one common image or a map from profile to immutable image, described in [WORKERS.md](WORKERS.md)). The two arms of a task use the identical runtime. Example seed is public; do not use it for an actual study. Without `--pilot`, `--tasks` selects workflows (default all) and `--repeats` selects independently generated matched instances per task. A larger study is a separate decision. Use separate manifests for different models or harnesses.
+
+2. Transfer **only** that export to the clean worker, collect the *effective* exposure and isolation preflight without a model call, and retain evidence outside the worker. Do not reveal the slot ID, paired seed, reference answer or treatment label in the prompt. If effective inventory, billing protection, or exclusion of other resources cannot be established, **do not launch**. A Team login or CLI flag is not evidence of disabled overages. The `start` command checks a **trusted operator's attestations**, not the provider's billing status. Example control attestation:
+
+   ```json
+   {"identity":{"harness":"claude", "harness_version":"exact CLI version", "model":"exact resolved model ID", "runtime":"worker image digest including participant package lock", "tool_policy":"digest of worker tool, permission and isolation policy", "billing_route":"confirmed subscription-only account/route, no credentials"}, "discovered_skills":[], "isolated_worker":true, "subscription_only":true, "no_hooks_commands_or_subagents":true, "preflight_reference":"immutable operator record ID"}
+   ```
+
+   In treatment, `discovered_skills` must instead contain the sorted canonical names actually observed in the effective inventory. Record harness built-ins separately; they must be identical across arms, with delegation disabled. Do not manufacture an effective inventory from `benchmark list`. Retain a redacted record of the command, worker image, available tools and before/after inventory. Do not put authentication secrets or private transcripts in Git.
+
+3. Reserve immediately before the single eligible launch. This consumes the slot; never relaunch it, even if no answer comes back. On the worker present only the instruction to complete `TASK.md` and write `answer.json`. Stop after **900 seconds**. No carryover chat, fixes after grading, bespoke hints, or model preflight. Transfer only a bounded regular answer file to operator custody (max 1 MiB). Use a distinct clean worker for every slot.
+
+   ```bash
+   python -m benchmark start /private/study s0001 /private/preflight-1.json
+   python -m benchmark finish /private/study s0001 submitted --seconds 204 --reference evidence/run-1 --answer /private/intake/1/answer.json
+   python -m benchmark report /private/study
+   ```
+
+   Repeat in manifest order. A timeout, agent error or eligible attempt without a valid answer fails. If isolated inputs, matching identities or infrastructure cannot be established, finish as `infrastructure` with the incident evidence instead. Never use this category merely because an agent made a poor choice or missed a deadline. Unattempted slots and unavailable infrastructure outcomes are unknown. Every start and result is create-once; keep the private manifest, preflight, original answer and sanitized evidence together. An interruption after reservation leaves an unresolved slot; investigate the original evidence rather than retrying. The operator, not this controller, enforces process isolation, resource limits and launch count on the worker.
+
+## Read the report
+
+For each task separately, the observed difference is `(skills-only wins − control-only wins) / known pairs`, including ties in that denominator. Also inspect each arm's pass/fail/unknown counts, total scheduled pairs and sharp worst-/best-case differences over **all** assigned pairs. The bounds vary only the unknown binary outcomes; they are **not** confidence intervals. All-fail ties, all-pass ties, and unknown outcomes have different implications even when a headline difference looks similar. Reports never combine different models, harnesses or task mixes. One pair per task offers no estimate of repeatability. For an inferential follow-on, predeclare the population, independent replicate count, aggregation weights and uncertainty analysis before launching it.
+
+Local verification (no agents, tokens or judge): `pixi run --locked -e extras python -m pytest -q tests/test_benchmark_*.py`. This environment includes the ArviZ/PyTensor numerical comparisons. The optional native MLflow round-trip test needs its own MLflow 3.16.1 environment; without MLflow it is reported as skipped. These tests and reference answers demonstrate the mechanics, not a positive treatment effect. There are no live results bundled with this release.

@@ -1,0 +1,88 @@
+"""Usage: python -m benchmark --help (from the assessor checkout)."""
+
+import argparse
+import json
+from pathlib import Path
+
+from . import study
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Offline controller; never starts a model or executes a submission."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("list", help="list scorable workflows")
+    p = commands.add_parser(
+        "plan", help="freeze matched slots in a NEW external directory"
+    )
+    p.add_argument("run", type=Path)
+    p.add_argument(
+        "identity", type=Path, help="JSON recording pinned participant identities"
+    )
+    p.add_argument("--seed", type=int, required=True)
+    p.add_argument("--repeats", type=int, default=1)
+    p.add_argument("--tasks", nargs="+", choices=sorted(study.TASKS))
+    p.add_argument("--pilot", action="store_true")
+    p = commands.add_parser(
+        "export",
+        help="assemble ONE participant workspace; transfer it to a separate worker",
+    )
+    p.add_argument("run", type=Path)
+    p.add_argument("slot")
+    p.add_argument("destination", type=Path)
+    p = commands.add_parser(
+        "start", help="reserve one slot after operator preflight; does NOT launch it"
+    )
+    p.add_argument("run", type=Path)
+    p.add_argument("slot")
+    p.add_argument(
+        "evidence", type=Path, help="trusted operator evidence JSON; see README"
+    )
+    p = commands.add_parser(
+        "finish", help="record one terminal outcome; never overwrites"
+    )
+    p.add_argument("run", type=Path)
+    p.add_argument("slot")
+    p.add_argument(
+        "status", choices=["submitted", "timeout", "agent_error", "infrastructure"]
+    )
+    p.add_argument("--seconds", type=float, required=True)
+    p.add_argument(
+        "--reference",
+        required=True,
+        help="retained operator transcript/evidence identifier",
+    )
+    p.add_argument("--answer", type=Path)
+    p = commands.add_parser(
+        "report", help="report all assigned pairs, including unknowns"
+    )
+    p.add_argument("run", type=Path)
+    a = parser.parse_args()
+    try:
+        match a.command:
+            case "list":
+                out = sorted(study.TASKS)
+            case "plan":
+                out = study.plan(
+                    a.run, study.load(a.identity), a.seed, a.repeats, a.tasks, a.pilot
+                )
+            case "export":
+                study.export(a.run, a.slot, a.destination)
+                out = {"prepared": str(a.destination)}
+            case "start":
+                study.start(a.run, a.slot, study.load(a.evidence))
+                out = {"reserved": a.slot, "launched": False}
+            case "finish":
+                out = study.finish(
+                    a.run, a.slot, a.status, a.seconds, a.reference, a.answer
+                )
+            case "report":
+                out = study.report(a.run)
+    except (OSError, ValueError) as exc:
+        parser.exit(2, f"benchmark: {exc}\n")
+    print(json.dumps(out, indent=2, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()
