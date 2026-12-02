@@ -4,6 +4,14 @@ Examples use the modern ArviZ package family and DataTree APIs. Interval labels
 and plotting details below describe ArviZ 1.3; check version-matched documentation
 rather than mixing legacy InferenceData or matplotlib-Axes recipes.
 
+Prefer experimental `pymc.dims` distributions and named operations for new
+custom models when installed versions support the full workflow; keep the
+experimental warning visible. Never rewrite an existing fitted model for
+diagnostics. Retain ordinary PyMC for established models or concrete compatibility
+limitations and state why; leave package-managed MMM/CLV interfaces intact.
+Names govern broadcasting, not coordinate-value alignment: align rows yourself
+and specify conversion and axis order at ordinary-tensor boundaries.
+
 ## Complete diagnostic example
 
 This script fits its own illustrative Gaussian regression: 80 synthetic rows,
@@ -14,10 +22,15 @@ estimand-specific precision. Native PyMC sampling needs no optional sampler.
 The figures use Matplotlib. NetCDF output needs a compatible backend, such as
 `h5netcdf` with `h5py`.
 
+The new model below uses named predictor and observed-data containers; arithmetic
+between these named variables also respects dimensions. Sampling and diagnostic
+APIs remain in `pm` and ArviZ; they do not require a model to use `pymc.dims`.
+
 ```python
 import arviz as az
 import numpy as np
 import pymc as pm
+import pymc.dims as pmd
 
 seed = 20260911
 rng = np.random.default_rng(seed)
@@ -27,12 +40,12 @@ y = 0.5 + 1.2 * x + rng.normal(0.0, noise_sd, 80)
 coords = {"obs": np.arange(x.size)}
 
 with pm.Model(coords=coords) as model:
-    x_data = pm.Data("x", x, dims="obs")
-    alpha = pm.Normal("alpha", mu=0.0, sigma=1.0)
-    beta = pm.Normal("beta", mu=0.0, sigma=1.0)
-    mu = pm.Deterministic("mu", alpha + beta * x_data, dims="obs")
-    pm.Normal("response", mu=mu, sigma=noise_sd, observed=y,
-              shape=x_data.shape, dims="obs")
+    x_data = pmd.Data("x", x, dims="obs")
+    y_data = pmd.Data("response_data", y, dims="obs")
+    alpha = pmd.Normal("alpha", mu=0.0, sigma=1.0)
+    beta = pmd.Normal("beta", mu=0.0, sigma=1.0)
+    mu = pmd.Deterministic("mu", alpha + beta * x_data, dims="obs")
+    pmd.Normal("response", mu=mu, sigma=noise_sd, observed=y_data, dims="obs")
     factors = model.point_logps()
     print("Initial log-density factors:", factors)
     if not all(np.isfinite(value) for value in factors.values()):
@@ -338,6 +351,8 @@ Do not mutate metadata to make absent diagnostics appear present.
 
 ## Primary sources
 
+- [PyMC dims module](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dims_module.html)
+  for experimental named distributions, operations and coordinate limitations.
 - [ArviZ summary](https://arviz-stats.readthedocs.io/en/latest/api/generated/arviz_stats.summary.html),
   [R-hat](https://arviz-stats.readthedocs.io/en/latest/api/generated/arviz_stats.rhat.html),
   [ESS](https://arviz-stats.readthedocs.io/en/latest/api/generated/arviz_stats.ess.html)

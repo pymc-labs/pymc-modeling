@@ -6,6 +6,14 @@ zero does not establish irrelevance, and `P(abs(beta)>practical_threshold)` is n
 a model-inclusion probability. Selection requires an explicit decision loss and
 leakage-safe validation.
 
+For new hand-written models, prefer `pymc.dims` distributions and named data,
+deterministics and math when installed versions support the workflow. This API
+remains experimental; preserve its import warning. Names control broadcasting
+and contractions, not coordinate-value joins: validate observation identities
+and feature order before assigning names. Ordinary PyMC `dims` label positional
+tensors only. Retain ordinary APIs for established models or concrete extension
+compatibility limits, explaining the reason rather than blanket-converting them.
+
 ## Regularized horseshoe
 
 For centered, unit-variance predictors in Gaussian regression, a sparsity
@@ -32,22 +40,43 @@ and `nu=4` gives `InverseGamma(2,8)`, not an unexplained `InverseGamma(2,1)`.
 An inline construction, with `X` centered and unit-variance and all scale choices
 elicited in outcome units:
 
+The targeted named API lacks `HalfCauchy` and `InverseGamma`, so this example
+retains their ordinary constructors without changing the prior laws. Convert
+the named scalar `sigma` with `.values` at the ordinary HalfCauchy boundary,
+then explicitly wrap scalar `tau`/`c2` with `dims=()` and positional `local`
+with `dims=("feature",)` for subsequent named arithmetic. This wrapping assumes
+the coefficient order matches `feature_names`; it does not align labels.
+
 ```python
 import numpy as np
 import pymc as pm
+import pymc.dims as pmd
 
 n, p = X.shape
-with pm.Model(coords={"feature": feature_names}) as model:
-    alpha = pm.Normal("alpha", mu=intercept_mean, sigma=intercept_scale)
-    sigma = pm.HalfNormal("sigma", sigma=noise_scale)
-    tau = pm.HalfCauchy("tau", beta=p0 / (p - p0) * sigma / np.sqrt(n))
-    local = pm.HalfCauchy("local", beta=1, dims="feature")
-    c2 = pm.InverseGamma("c2", alpha=nu / 2, beta=nu * slab_scale**2 / 2)
-    z = pm.Normal("z", 0, 1, dims="feature")
-    local_regularized = local * pm.math.sqrt(c2 / (c2 + tau**2 * local**2))
-    beta = pm.Deterministic("beta", z * tau * local_regularized, dims="feature")
-    y = pm.Normal("y", mu=alpha + pm.math.dot(X, beta), sigma=sigma,
-                  observed=y_obs)
+coords = {"obs": np.arange(n), "feature": feature_names}
+with pm.Model(coords=coords) as model:
+    X_data = pmd.Data("X", X, dims=("obs", "feature"))
+    y_data = pmd.Data("y_obs", y_obs, dims="obs")
+    alpha = pmd.Normal("alpha", mu=intercept_mean, sigma=intercept_scale)
+    sigma = pmd.HalfNormal("sigma", sigma=noise_scale)
+    tau = pmd.as_xtensor(
+        pm.HalfCauchy("tau", beta=p0 / (p - p0) * sigma.values / np.sqrt(n)),
+        dims=(),
+    )
+    local = pmd.as_xtensor(
+        pm.HalfCauchy("local", beta=1, dims="feature"), dims=("feature",),
+    )
+    c2 = pmd.as_xtensor(
+        pm.InverseGamma("c2", alpha=nu / 2, beta=nu * slab_scale**2 / 2),
+        dims=(),
+    )
+    z = pmd.Normal("z", 0, 1, dims="feature")
+    local_regularized = local * pmd.math.sqrt(c2 / (c2 + tau**2 * local**2))
+    beta = pmd.Deterministic("beta", z * tau * local_regularized, dims="feature")
+    y = pmd.Normal(
+        "y", mu=alpha + pmd.math.dot(X_data, beta, dim="feature"),
+        sigma=sigma, observed=y_data, dims="obs",
+    )
 ```
 
 Global/local scales can still create difficult geometry. Inspect all latent
@@ -86,6 +115,17 @@ with pm.Model(coords={"feature": ["a", "b", "c"]}):
 `allocation.eps` is a symbolic residual-scale expression, not a separately named
 RV. Use it directly in the likelihood; wrap it in `pm.Deterministic("residual_sd",
 allocation.eps)` inside the model if it needs its own saved draws.
+
+This helper example deliberately retains ordinary PyMC constructors: the
+versioned pymc-extras interface consumes and returns positional PyTensor tensors,
+not named xtensors. Its `dims="feature"` labels the coefficient axis; it does not
+enable named arithmetic. Keep its scale parameters in ordinary tensor form.
+If combining its output with a named model, explicitly wrap
+`pmd.as_xtensor(allocation.beta, dims=("feature",))` after verifying feature
+order, and wrap the scalar `allocation.eps` with `dims=()`. In the opposite
+direction, use `named_beta.transpose("feature").values` (or `.values` for a scalar)
+to supply positional tensors. `.values` is symbolic, not a NumPy evaluation;
+these conversions do not align coordinate values or change the helper's API.
 
 `output_sigma` is total outcome scale, not residual scale. `input_sigma` contains
 positive predictor SDs. If predictors were already divided by SD, use ones to
@@ -145,3 +185,4 @@ multilevel broadcasting semantics; do not infer them from the symmetric example.
 - [R2D2M2 research](https://arxiv.org/abs/2208.07132) and
   [CP implementation proposal](https://github.com/pymc-devs/pymc-extras/pull/137).
   The CP implementation should not be assumed identical to every R2D2 prior.
+- [PyMC experimental dims and named computation](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dims_module.html).

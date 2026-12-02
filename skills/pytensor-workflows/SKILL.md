@@ -14,9 +14,12 @@ and state transitions.
    backend versions before choosing an API; development builds may differ.
 2. State input/output shapes, axis meanings, dtypes, support, and mutable or
    random state. Named axes are not automatically coordinate-indexed arrays.
-3. Choose the simplest supported graph operation. Prefer existing tensor
-   primitives to an unnecessary custom Op. Preserve the scientific calculation
-   when diagnosing compiler or backend limitations.
+3. For new PyMC models, prefer `pymc.dims` with named `pytensor.xtensor`
+   operations when the installed versions support the workflow. Use positional
+   tensors for established graphs or concrete operator, integration or backend
+   limitations; state the reason and make conversion boundaries and axis order
+   explicit. Prefer supported built-in operations to an unnecessary custom Op.
+   Preserve the scientific calculation when diagnosing compiler limitations.
 4. Check version-appropriate [official documentation](https://pytensor.readthedocs.io/)
    and installed source when a signature or backend limitation is uncertain.
 5. Define an independent numerical or analytic reference and meaningful failure

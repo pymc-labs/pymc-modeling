@@ -43,6 +43,25 @@ quantity's meaning to a distribution, then check its observable implications.
    or model adequacy. Power sensitivity is local and also needs reliable
    importance weights; its heuristic labels are not scientific decisions.
 
+## Model construction
+
+For new models, prefer `import pymc.dims as pmd` distributions, `pmd.Data`,
+`pmd.Deterministic` and named operations in `pmd.math` when the installed
+PyMC/PyTensor versions support the required workflow. Continue to use `pm.Model`
+and `pm.sample_prior_predictive`. `pymc.dims` is experimental: preserve its warning
+and check the version-matched interfaces, including distribution `core_dims`.
+Dimension names govern broadcasting and contraction, not coordinate-value
+alignment: validate row identities and predictor order before creating data.
+Ordinary PyMC `dims` only label positional tensors.
+
+Use ordinary PyMC APIs for established models or concrete compatibility limits,
+and state the reason; do not blanket-convert specialized extension interfaces.
+At a boundary, explicitly order named axes with `.transpose(...).values` to
+obtain a positional symbolic tensor, or wrap a positional tensor with
+`pmd.as_xtensor(..., dims=(...))` after checking its axis order. Neither
+operation aligns coordinate labels. The references illustrate named prior
+predictions and shrinkage while retaining the ordinary pymc-extras R2D2 helper.
+
 ## References
 
 - [Elicitation, PreliZ, prior predictions and sensitivity](references/elicitation.md)

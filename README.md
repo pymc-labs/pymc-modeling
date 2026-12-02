@@ -80,6 +80,12 @@ your agent's skill mechanism. For example:
 Current modeling guidance uses the [checked stack](skills/pymc-modeling/references/pymc-extras.md#resolve-compatibility-before-choosing-an-api) and ArviZ's DataTree API.
 References retain explicitly named older-release cautions where they help existing projects. Check each reference's version scope.
 
+For new models, prefer `pymc.dims` distributions and named operations when the
+installed APIs support the workflow. The module remains experimental. Preserve
+established models and use ordinary PyMC APIs for concrete compatibility
+limitations, explaining the reason and any explicit tensor conversions.
+Dimension names do not join or reorder coordinate values.
+
 Use the consuming project's compatible Python environment.
 Optional packages support only the workflows that need them.
 Do not replace a working environment just to install these instructions.
@@ -91,7 +97,7 @@ separate MLflow installation. Saving posterior artifacts, restoring native
 models and registering MMM prediction wrappers are distinct from deploying a
 service; the references make those boundaries explicit.
 
-The generic [MLflow tracking example](skills/pymc-mlflow/references/tracking.md) records its verified stack and compatibility limits.
+The generic [MLflow tracking example](skills/pymc-mlflow/references/tracking.md) records its target stack and compatibility limits.
 
 PyMC-Marketing 1.2.0's built-in MMM pyfunc prediction route forwards an unsupported
 `original_scale` argument. The [MMM reference](skills/pymc-mlflow/references/mmm-persistence.md)

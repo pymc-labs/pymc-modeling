@@ -33,13 +33,21 @@ if extending registration, check density, derivatives and predictive generation.
 
 ## Data and observation identity
 
+For new models, prefer named computation when the installed APIs support the
+workflow. Given an aligned predictor matrix `X`, outcome vector `y`, unique
+`row_ids` and ordered `feature_names`:
+
 ```python
+import pymc as pm
+import pymc.dims as pmd
+
 with pm.Model(coords={"obs_id": row_ids, "feature": feature_names}) as model:
-    x = pm.Data("x", X, dims=("obs_id", "feature"))
-    beta = pm.Normal("beta", 0, 1, dims="feature")
-    sigma = pm.HalfNormal("sigma", 1)
-    mu = pm.Deterministic("mu", pm.math.dot(x, beta), dims="obs_id")
-    pm.Normal("y", mu, sigma, observed=y, shape=x.shape[0], dims="obs_id")
+    x = pmd.Data("x", X, dims=("obs_id", "feature"))
+    y_data = pmd.Data("y_data", y, dims="obs_id")
+    beta = pmd.Normal("beta", 0, 1, dims="feature")
+    sigma = pmd.HalfNormal("sigma", 1)
+    mu = pmd.Deterministic("mu", pmd.math.dot(x, beta, dim="feature"))
+    pmd.Normal("y", mu, sigma, observed=y_data, dims="obs_id")
 ```
 
 Choose priors from the project's units; the example's scales are not universal.
@@ -79,6 +87,13 @@ and transposition. Supply names for non-scalar raw arrays. A deterministic can
 infer existing xtensor names; explicit dims can reorder them. Distribution
 `core_dims` expresses support semantics, not just batch labels. Ordinary and named
 constructors need not accept identical arguments. Keep the experimental warning.
+
+Use ordinary constructors for an established model or a concrete unsupported
+distribution, transform or integration; state that limitation. At a mixed-API
+boundary, order named axes explicitly before taking `.values`, and supply axis
+names when wrapping positional outputs with `pmd.as_xtensor`. For example,
+ordinary distribution factories such as `pm.LKJCholeskyCov` can require ordinary
+`.dist()` inputs even when the resulting factor feeds a named `MvNormal`.
 
 PyMC 6.4.0 adds named `Pareto`, `Gumbel`, `Logistic`, `VonMises` and `Triangular` families.
 It also adds named `Bernoulli`, `BetaBinomial`, `Binomial`, `Geometric` and `HyperGeometric` families.
