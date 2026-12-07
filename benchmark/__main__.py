@@ -35,9 +35,20 @@ def main():
         action="store_true",
         help="24-slot matched experiment with the relevant skill supplied directly; no native discovery",
     )
+    p.add_argument(
+        "--compare",
+        nargs=2,
+        metavar=("PREVIOUS", "CANDIDATE"),
+        help="compare two committed native skill releases and an empty control; six cases per workflow by default",
+    )
+    p.add_argument(
+        "--purpose",
+        choices=("regression", "held-out"),
+        help="case provenance for a revision comparison (default: regression)",
+    )
     p = commands.add_parser(
         "first-message",
-        help="write the exact supplied-study first user message as UTF-8 bytes",
+        help="write the exact supplied- or revision-study first user message as UTF-8 bytes",
     )
     p.add_argument("run", type=Path)
     p.add_argument("slot")
@@ -107,6 +118,8 @@ def main():
                     a.pilot,
                     a.handoff,
                     a.supplied,
+                    compare=a.compare,
+                    purpose=a.purpose,
                 )
             case "first-message":
                 sys.stdout.buffer.write(study.first_message(a.run, a.slot))

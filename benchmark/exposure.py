@@ -120,9 +120,26 @@ def _digest(entries: Iterable[tuple[str, bytes, bool]]) -> str:
     return h.hexdigest()
 
 
+def _entries(sources):
+    for skill, source in sources.items():
+        for rel, data, executable in _files(source):
+            yield f"{skill}/{rel}", data, executable
+
+
+def source_digest(repository: Path) -> str:
+    """Hash the regular files that native staging would expose."""
+    return _digest(_entries(inventory(repository)))
+
+
 def exposure_digest(workspace: Path, harness: str) -> str:
     """Identity of what is packaged under the harness skill root (empty for control)."""
-    root = Path(workspace) / SKILL_ROOTS[_harness(harness)]
+    workspace = Path(workspace)
+    root = workspace / SKILL_ROOTS[_harness(harness)]
+    for directory in (workspace, root.parent, root):
+        if directory.is_symlink():
+            raise ValueError(f"symlink in exposure: {directory}")
+        if directory.exists() and not directory.is_dir():
+            raise ValueError(f"not a directory in exposure: {directory}")
     entries = []
     for path in sorted(root.rglob("*")) if root.is_dir() else ():
         if path.is_symlink():
@@ -132,6 +149,8 @@ def exposure_digest(workspace: Path, harness: str) -> str:
             entries.append(
                 (path.relative_to(root).as_posix(), path.read_bytes(), executable)
             )
+        elif not path.is_dir():
+            raise ValueError(f"not a regular file in exposure: {path}")
     return _digest(entries)
 
 
@@ -170,7 +189,14 @@ def _check_clean(workspace: Path) -> None:
             raise ValueError(f"{directory} already holds harness components: {clash}")
 
 
-def stage(workspace: Path, repository: Path, harness: str, treated: bool) -> None:
+def stage(
+    workspace: Path,
+    repository: Path,
+    harness: str,
+    treated: bool,
+    *,
+    expected_sha256=None,
+) -> None:
     """Add the native skill directories for `harness`; add nothing for control.
 
     Both arms refuse a workspace (or ancestor) that already carries any harness
@@ -194,16 +220,20 @@ def stage(workspace: Path, repository: Path, harness: str, treated: bool) -> Non
     staging = Path(tempfile.mkdtemp(prefix=".exposure-", dir=workspace))
     try:
         root = staging / SKILL_ROOTS[harness]
-        for skill, source in sources.items():
-            for rel, data, executable in _files(source):
-                target = root / skill / rel
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(data)
-                target.chmod(0o755 if executable else 0o644)
+        for rel, data, executable in _entries(sources):
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            target.chmod(0o755 if executable else 0o644)
         for path in sorted(staging.rglob("*"), reverse=True):
             if path.is_dir():
                 path.chmod(0o755)
             os.utime(path, (EPOCH, EPOCH))
+        if (
+            expected_sha256 is not None
+            and exposure_digest(staging, harness) != expected_sha256
+        ):
+            raise ValueError("worker exposure differs from frozen revision")
         os.rename(staging / top, workspace / top)
     finally:
         shutil.rmtree(staging)

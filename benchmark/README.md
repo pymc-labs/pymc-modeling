@@ -1,6 +1,10 @@
-# Do discoverable skills improve PyMC ecosystem decisions?
+# Do skill revisions improve PyMC ecosystem outcomes?
 
-Give two fresh agents the same scientific problem, tools and runtime. In one workspace make the thirteen complete canonical skills discoverable; in the other, provide none. Score the returned result against the scientific objective, **whether or not the agent opened a skill**. Do not install the marketplace bundle: hooks, commands and subagents constitute a different treatment. The historical five-task injected-prompt benchmark is not a baseline for this protocol.
+On each seeded modeling problem, compare three fresh agents: no PyMC Labs
+skills, the previous release, and the candidate. Keep the model, reasoning
+effort, tools, runtime and deadline fixed. Score the result against the
+scientific objective, whether or not the agent opens a skill. Expose only the
+13 canonical native skills, not plugin hooks, commands or subagents.
 
 ## What is measured
 
@@ -15,7 +19,70 @@ One seeded workflow per canonical skill; `python -m benchmark list` is the execu
 
 A task is a probe, not exhaustive validation of that library. Today's prompts, graders and reference answers are public in this repository. The **seeded instances and assessor files must remain inaccessible to the worker**. New seeds reduce memorization of individual numbers; they do not rule out prior exposure to these task families. Rotate/add task families before interpreting long-term trends; never compare changing graders as if they were the same suite.
 
-## Run an evaluation
+## Compare skill revisions
+
+The offline controller accepts two Git refs in the assessor checkout. It
+resolves them to commits, retains only committed skill snapshots in the private
+study, and rejects identical exposure even when the commits differ. The
+manifest also pins the controller and assessor environment, exact fixture
+bytes by digest and participant identity. Use the same frozen manifest from
+export through intake.
+
+```bash
+pixi run --locked -e extras python -m benchmark plan /private/revision-study \
+  /private/identity.json --compare PREVIOUS_COMMIT CANDIDATE_COMMIT --seed 321
+```
+
+Add `"effort"` to the [identity fields below](#original-native-discovery);
+use the actual resolved reasoning setting. The default assigns six cases per
+workflow across all 13 workflows, 234 slots in total. Every block of six uses
+all six orderings per workflow. Use `--tasks` and `--repeats` for targeted
+regressions or smaller offline checks. The example seed is for regression.
+For a held-out study freeze both commits first, choose fresh private seeds
+not used for development, qualification or a prior result, and record
+`--purpose held-out`. The purpose records provenance; it cannot detect prior
+exposure to a case.
+
+Export one slot at a time as below, but send `benchmark first-message RUN SLOT`
+verbatim. All three arms get the same request and task inputs. For grouped
+prediction and tracked-run recovery, collect `answer.json` and `handoff.json`
+independently. For other workflows collect `answer.json` only. Always provide
+the inspected inbox path even if a requested file is absent. A missing leaf
+and an unavailable inbox have different scores.
+
+Read `benchmark report RUN` per workflow. `science` measures correctness.
+For grouped prediction and tracking, `handoff` measures downstream usability,
+and the primary `joint` endpoint requires both. Tracking abstention requires
+correct science and verified absence of a handoff, with portability inapplicable.
+The report keeps eligible and abstention cases separate. Each endpoint compares
+`previous_minus_control`, `candidate_minus_control`, and
+`candidate_minus_previous` on the same assigned cases, keeping both tie types
+and unknown outcomes. Missing-outcome bounds are not confidence intervals.
+A missing control does not remove a known candidate-versus-previous result.
+Neither ties nor six assigned cases establish equivalence or repeatability.
+
+Before a live study, link each changed behavior to an outcome that would
+detect its failure. Mark the rest as not assessed. For example, the grouped
+handoff tests a reusable posterior's predictions, not whether the participant
+constructed a named-dimension graph or chose a good GP prior. Workflows map
+coverage, not attribution to the skill with that name. These are whole-release
+effects on fixed synthetic cases. Never compare unmatched reports as a release
+effect or pool the old protocols with a revision study. If graders or assessor
+environments change, run a new matched comparison.
+
+**No live route is currently qualified.** Follow the
+[revision preflight contract](WORKERS.md#revision-preflight) before any
+reservation. Exporting and offline grading do not prove live exposure or
+authorize a launch.
+
+## Historical two-arm protocols
+
+Keep the original native-discovery, fixed native handoff, and direct-supply
+studies reproducible. None is a workaround for revision-study live
+qualification. The legacy five-task injected-prompt benchmark used different
+tasks and rubrics; its scores are not a no-skills baseline here.
+
+### Original native discovery
 
 Use Python 3.13+ in a project environment from the root of this checkout (e.g. prefix the examples with `pixi run --locked`). The controller has no model credentials and never launches a model or executes a submission. The operator provisions a separate disposable participant worker: see [Worker provisioning and native discovery](WORKERS.md) **before reserving a slot**. Never give the worker a checkout, controller path, grader, another worker's outputs, API keys, user-level skills, or network access to benchmark source. A worker directory on this same workstation is not isolation.
 
