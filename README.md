@@ -134,7 +134,10 @@ See the [checked stack and dependency bounds](plugins/pymc-core/skills/pymc-extr
 
 ## Maintainer Checks
 
-The [paired skill benchmark](benchmark/README.md) evaluates practitioner decisions with and without the discoverable skills. Its offline task checks are separate from plugin packaging tests and from live agent results.
+The [skill benchmark](benchmark/README.md) compares modeling outcomes with no
+skills, a previous skill release, and a candidate release on matched workflows.
+Its offline task checks are separate from plugin packaging tests and from live
+agent results.
 
 Shared hook code lives in `shared/pymc_hooks/` and is vendored into each hook-enabled plugin (`plugins/pymc-core/hooks/scripts/` and `plugins/pymc-marketing/hooks/scripts/`) so every plugin directory remains self-contained when copied into plugin caches.
 

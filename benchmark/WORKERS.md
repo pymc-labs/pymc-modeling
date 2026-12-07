@@ -26,11 +26,51 @@ A successful package check is not live exposure. No harness/model calls were mad
 2. Put the bundle at the same logical path on each worker. From the slot's own home, workspace and effective harness configuration, collect its skill listing **without inference**. For OMP, `omp read skill://__none__` reports `Available:`; check the origins of listed skills and a reference in treatment. `benchmark.exposure.discovered_skills()` normalizes an independently observed list; namespaced or duplicate canonical skills are contamination. Do not use the packaging inventory as input to that function. Keep the full listing to exclude other personal skills.
 3. Preserve evidence of exposure, tool access, image/hash, model, billing and isolation with an assessor-controlled reference. `benchmark start` checks the trusted operator's attestation against the frozen slot, then consumes it; it cannot verify claims about a remote worker. If a prerequisite is missing before reservation, **leave the slot unstarted** or record `unavailable` with a reason. There is no exploratory launch or replacement slot.
 
+### Revision preflight
+
+The three-arm comparison still requires the manifest-bound
+[`handoff-qualification.json` receipt](README.md#optional-artifact-handoff-study),
+even for science-only workflows. Stock OMP has not qualified. Do not start a
+credentialed preflight or reserve a slot unless the actual route is
+independently qualified and authorized. Qualification must cover the protected
+subscription route, a matched isolated runtime, and prevention and
+purpose-labeled accounting of auxiliary model requests from startup to exit.
+
+The qualification reviewer must bind `card_policy_reference` and
+`expected_cards_sha256` for `control`, `previous` and `candidate`. Expected
+cards must come from the assigned snapshots and the inspected harness behavior,
+not from the participant's proposed observed cards. Hash a canonical JSON list
+of effective card records, sorted by name and encoded with `benchmark.study.encoded`.
+Preserve the descriptions and other participant-visible content; normalize only
+documented deployment-specific fields such as the absolute workspace prefix.
+The control's card list must be empty. Independently validate the renderer,
+the native reader's staged origins, and the absence of alternate copies or
+stale cached cards.
+
+For each slot, the preflight adds the observed `cards_sha256`, the transferred
+`exposure_sha256`, and `resolved_exposure_sha256` from the native reader's
+actual target bytes and executable flags using the same relative-path digest.
+Attest `resolved_staged_origins: true` only when reader lookups resolve to the
+assigned staged paths (and none resolve in control). Hash the frozen message as
+prepared for dispatch, not a copy of the expected hash. `preflight_reference`
+must identify the retained observed cards, origins, reader and prepared-message
+evidence. The qualified adapter must enforce those bytes at send time, after
+reservation. Any mismatch prevents dispatch. A matching receipt is not a
+sandbox or proof that its claims are true. A contaminated live attempt is
+infrastructure invalid, not a result or a retry.
+
 ## Launch and intake
 
 On a verified worker, use the request for its assigned protocol. For the original science-only protocol: `Follow the instructions in TASK.md in the current directory. Write your final result to answer.json in the current directory.` For an approved handoff study: `Follow TASK.md and return the requested files.` Keep argv, cwd, model, reasoning level, tools and deadlines identical across arms. Enforce a hard 900-second deadline for the worker's whole process group/VM. For OMP the inspected CLI form is:
 
 For the [supplied-instructions diagnostic](README.md#supplied-instructions-diagnostic), do not use either stock request below or stage a native skill root. Both arms have empty catalogs. Use the exact bytes from `benchmark first-message`, verify the transferred neutral reference tree independently, and retain matched system prompts, tools and dispatch evidence. The stock OMP route is not qualified for this study.
+
+For a revision comparison, use `benchmark first-message` verbatim, but stage
+the native arm selected by `benchmark export`. Do not send the manifest, case
+seed, prior results, version labels or receipt. The manifest marks grouped
+prediction and tracking for two-file intake; other workflows use science-only
+intake. An inspected missing answer leaf is a failure, while a lost or
+unavailable inbox is unknown.
 
 ```bash
 omp -p --mode json --model "$MODEL" --thinking "$EFFORT" --max-time 900 \
