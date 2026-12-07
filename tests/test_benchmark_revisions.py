@@ -115,11 +115,14 @@ def _evidence(run, manifest, slot, receipt):
         "exposure_sha256": expected,
         "resolved_exposure_sha256": expected,
         "resolved_staged_origins": True,
+        "fixture_sha256": slot["fixture_sha256"],
         "first_message_sha256": study.digest(study.first_message(run, slot["id"])),
     }
 
 
-def test_frozen_git_snapshots_are_distinct_and_public_cases_match(tmp_path, plan):
+def test_frozen_git_snapshots_are_distinct_and_public_cases_match(
+    tmp_path, plan, monkeypatch
+):
     run = tmp_path / "private"
     task = "prior-elicitation"
     with pytest.raises(ValueError, match="identical skill exposure"):
@@ -127,8 +130,28 @@ def test_frozen_git_snapshots_are_distinct_and_public_cases_match(tmp_path, plan
     assert not run.exists()
     with pytest.raises(ValueError, match="cannot be combined"):
         plan(run, [task], 1, pilot=True)
+    with pytest.raises(ValueError, match="pinned full commit IDs"):
+        plan(run, [task], 1, purpose="held-out")
 
-    manifest = plan(run, [task], 1)
+    commits = tuple(
+        subprocess.check_output(
+            ["git", "-C", str(study.REPO), "rev-parse", ref], text=True
+        ).strip()
+        for ref in ("fixtures~2", "fixtures")
+    )
+    subprocess.run(["git", "-C", str(study.REPO), "replace", *commits], check=True)
+    site = tmp_path / "custom-packages"
+    metadata = site / "fixture_controller_only-1.0.dist-info"
+    metadata.mkdir(parents=True)
+    (metadata / "METADATA").write_text("Name: fixture-controller-only\nVersion: 1.0\n")
+    monkeypatch.syspath_prepend(str(site))
+    manifest = plan(run, [task], 1, compare=commits, purpose="held-out")
+    environments = manifest["revision"]["assessor_environment"]
+    assert environments["controller_packages"]["fixture-controller-only"] == [
+        "1.0",
+        str(site),
+    ]
+    assert "fixture-controller-only" not in environments["isolated_consumer_packages"]
     assert (
         manifest["skill_revisions"]["previous"]["commit"]
         != manifest["skill_revisions"]["candidate"]["commit"]
@@ -166,6 +189,33 @@ def test_frozen_git_snapshots_are_distinct_and_public_cases_match(tmp_path, plan
         study.export(run, cand, tmp_path / "changed-environment")
 
 
+def test_snapshot_does_not_fetch_promised_blobs(tmp_path, plan):
+    repo = study.REPO
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "uploadpack.allowFilter", "true"],
+        check=True,
+    )
+    partial = tmp_path / "partial"
+    subprocess.run(
+        [
+            "git",
+            "clone",
+            "-q",
+            "--config",
+            "protocol.file.allow=always",
+            "--filter=blob:none",
+            "--no-checkout",
+            "--branch",
+            "fixtures",
+            repo.as_uri(),
+            str(partial),
+        ],
+        check=True,
+    )
+    with pytest.raises(ValueError, match="skill revision|committed blob"):
+        revisions.snapshot(partial, "fixtures", tmp_path / "skills")
+
+
 def test_three_arm_assignment_balances_order_and_freezes_both_tracking_strata():
     tasks = ("prior-elicitation", "pymc-mlflow")
     rows = list(revisions.schedule(67, tasks, 6))
@@ -200,6 +250,17 @@ def test_preflight_and_report_keep_contrasts_known_independently(tmp_path, plan)
     ):
         with pytest.raises(ValueError, match="no start"):
             study.start(run, first["id"], {**first_evidence, field: None})
+    wrong_case = next(
+        slot
+        for slot in manifest["slots"]
+        if slot["pair"] != first["pair"] and slot["arm"] == first["arm"]
+    )
+    with pytest.raises(ValueError, match="fixture"):
+        study.start(
+            run,
+            first["id"],
+            {**first_evidence, "fixture_sha256": wrong_case["fixture_sha256"]},
+        )
     assert not (run / f"{first['id']}.start.json").exists()
     wanted = [
         {"control": False, "previous": False, "candidate": True},
@@ -258,14 +319,15 @@ def test_joint_tracking_distinguishes_usable_handoff_from_abstention(tmp_path, p
         files = tmp_path / sid
         files.mkdir()
         answer, handoff = files / "answer.json", files / "handoff.json"
-        study.save(answer, case.answer)
+        science_ok = slot["handoff_applicable"] or arm != "candidate"
+        study.save(answer, case.answer if science_ok else {})
         if slot["handoff_applicable"]:
             if arm == "candidate":
                 study.save(handoff, tracking_payload(case))
             want = arm == "candidate"
         elif arm == "candidate":
             handoff = files / "lost-inbox" / "handoff.json"
-            want = None
+            want = False
         elif arm == "previous":
             handoff.write_text("unreadable submission")
             want = False
@@ -274,7 +336,7 @@ def test_joint_tracking_distinguishes_usable_handoff_from_abstention(tmp_path, p
         result = study.finish(
             run, sid, "submitted", 1, "offline intake", answer, handoff
         )
-        assert result["pass"] is True
+        assert result["pass"] is science_ok
         assert result["joint"]["pass"] is want, result
     row = study.report(run)["tasks"][task]
     assert row["primary"] == "joint"
@@ -287,8 +349,12 @@ def test_joint_tracking_distinguishes_usable_handoff_from_abstention(tmp_path, p
         "assigned_difference_bounds"
     ] == [1, 1]
     abstention = row["by_eligibility"]["abstention"]["joint"]
-    assert abstention["candidate_minus_control"]["known_pairs"] == 0
+    assert abstention["candidate_minus_control"]["known_pairs"] == 1
     assert abstention["previous_minus_control"]["assigned_difference_bounds"] == [
         -1,
         -1,
     ]
+    absence = row["by_eligibility"]["abstention"]["handoff_absence"]
+    assert absence["candidate_minus_control"]["known_pairs"] == 0
+    assert absence["candidate_minus_control"]["assigned_difference_bounds"] == [-1, 0]
+    assert absence["previous_minus_control"]["assigned_difference_bounds"] == [-1, -1]

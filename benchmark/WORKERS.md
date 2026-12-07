@@ -50,14 +50,18 @@ stale cached cards.
 For each slot, the preflight adds the observed `cards_sha256`, the transferred
 `exposure_sha256`, and `resolved_exposure_sha256` from the native reader's
 actual target bytes and executable flags using the same relative-path digest.
+Supply observed `fixture_sha256` from the actual transferred public files
+(including `TASK.md`, excluding the staged native skill root), using
+`benchmark.study.fixture_id` on their relative paths and bytes. Check both the
+file set and the content: a valid bundle from a different case is not eligible.
 Attest `resolved_staged_origins: true` only when reader lookups resolve to the
 assigned staged paths (and none resolve in control). Hash the frozen message as
 prepared for dispatch, not a copy of the expected hash. `preflight_reference`
-must identify the retained observed cards, origins, reader and prepared-message
-evidence. The qualified adapter must enforce those bytes at send time, after
-reservation. Any mismatch prevents dispatch. A matching receipt is not a
-sandbox or proof that its claims are true. A contaminated live attempt is
-infrastructure invalid, not a result or a retry.
+must identify the retained observed cards, origins, reader, public files and
+prepared-message evidence. After reservation, the qualified adapter must
+enforce those bytes at send time. Any mismatch prevents dispatch. A matching
+receipt is not a sandbox or proof its claims are true. A contaminated live
+attempt is infrastructure invalid, not a result or a retry.
 
 ## Launch and intake
 
