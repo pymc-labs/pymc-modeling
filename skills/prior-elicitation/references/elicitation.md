@@ -121,7 +121,7 @@ the saved figure uses Matplotlib.
 
 For new models, prefer `pymc.dims` distributions and named data, deterministics
 and math when installed versions support the workflow. The module remains
-experimental; keep its import warning visible. Named arithmetic broadcasts by
+experimental; state that status explicitly. Named arithmetic broadcasts by
 dimension name, not coordinate value: ensure `x` and `y` have matching row order
 before assigning `"obs"`. Ordinary PyMC `dims` only label positional tensors.
 Use ordinary APIs for established models or a specific compatibility limitation,

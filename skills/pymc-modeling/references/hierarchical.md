@@ -32,7 +32,9 @@ Prior-only groups are valid when their prediction target is explicit.
 ## Centered and non-centered forms
 
 Import `pymc.dims as pmd`. Choose one branch inside a model with named scalar
-hyperpriors and coordinates. A named index maps group effects to observations:
+hyperpriors and declared `"group"` and `"obs_id"` coordinates. Supply finite
+arrays without masks, checking missingness before named wrapping. A named index
+maps group effects to observations:
 
 ```python
 group_index = pmd.Data("group_index", group_idx, dims="obs_id")

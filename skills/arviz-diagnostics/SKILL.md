@@ -14,8 +14,8 @@ Assess computational health, predictive adequacy and scientific validity
 separately, matching each check to the claim it can support.
 
 For **new custom models**, prefer experimental `pymc.dims` distributions and
-named operations when installed versions support the required workflow. Keep
-its experimental warning visible. Never rewrite an existing fitted model just
+named operations when installed versions support the required workflow. Describe
+the experimental status explicitly. Never rewrite an existing fitted model just
 to diagnose it; retain ordinary PyMC for established models or concrete
 compatibility limitations, stating the reason. Preserve package-managed MMM/CLV
 APIs. Dimension names guide broadcasting, not coordinate-value alignment:

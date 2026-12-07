@@ -46,7 +46,7 @@ modeling when specialist skills are not installed.
 Prefer `pymc.dims` distributions and named operations for new models when the
 installed versions support the required workflow. Use named data containers,
 deterministics, reductions, contractions and indexing, not just named distribution
-constructors. Keep the experimental warning and check API compatibility.
+constructors. State the experimental status explicitly and check API compatibility.
 
 Use ordinary PyMC APIs for concrete compatibility limitations or established
 models; state the reason and make tensor conversion boundaries and axis ordering

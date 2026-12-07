@@ -78,9 +78,14 @@ plotting backend. NetCDF output also needs a compatible backend, such as
 files in the working directory. Inspect the displayed or saved prior and PPC
 plots for scale, tails and discrepancies.
 
+Use experimental named distributions and arithmetic for this new model. The
+outcome is a named constant, not a resizable data container; future prediction
+therefore needs only new predictors and IDs, not placeholder outcomes.
+
 ```python
 import numpy as np
 import pymc as pm
+import pymc.dims as pmd
 import arviz as az
 
 SEED = 20260911
@@ -91,13 +96,13 @@ train_ids = [f"t{i}" for i in range(80)]
 known_noise_sd = 0.5
 
 with pm.Model(coords={"obs_id": train_ids}) as model:
-    x = pm.Data("x", train_x, dims="obs_id")
-    alpha = pm.Normal("alpha", 0, 1)
-    beta = pm.Normal("beta", 0, 1)
-    mu = pm.Deterministic("mu", alpha + beta * x, dims="obs_id")
-    pm.Normal(
-        "response", mu, known_noise_sd, observed=train_y,
-        shape=x.shape, dims="obs_id",
+    x = pmd.Data("x", train_x, dims="obs_id")
+    alpha = pmd.Normal("alpha", 0, 1)
+    beta = pmd.Normal("beta", 0, 1)
+    mu = pmd.Deterministic("mu", alpha + beta * x, dims="obs_id")
+    pmd.Normal(
+        "response", mu, known_noise_sd,
+        observed=pmd.as_xtensor(train_y, dims="obs_id"), dims="obs_id",
     )
     prior = pm.sample_prior_predictive(draws=1000, random_seed=SEED)
 

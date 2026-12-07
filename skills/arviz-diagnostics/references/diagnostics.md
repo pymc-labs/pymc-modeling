@@ -5,8 +5,8 @@ and plotting details below describe ArviZ 1.3; check version-matched documentati
 rather than mixing legacy InferenceData or matplotlib-Axes recipes.
 
 Prefer experimental `pymc.dims` distributions and named operations for new
-custom models when installed versions support the full workflow; keep the
-experimental warning visible. Never rewrite an existing fitted model for
+custom models when installed versions support the full workflow; describe the
+experimental status explicitly. Never rewrite an existing fitted model for
 diagnostics. Retain ordinary PyMC for established models or concrete compatibility
 limitations and state why; leave package-managed MMM/CLV interfaces intact.
 Names govern broadcasting, not coordinate-value alignment: align rows yourself

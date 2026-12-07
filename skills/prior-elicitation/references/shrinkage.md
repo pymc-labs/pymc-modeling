@@ -8,7 +8,7 @@ leakage-safe validation.
 
 For new hand-written models, prefer `pymc.dims` distributions and named data,
 deterministics and math when installed versions support the workflow. This API
-remains experimental; preserve its import warning. Names control broadcasting
+remains experimental; state that status explicitly. Names control broadcasting
 and contractions, not coordinate-value joins: validate observation identities
 and feature order before assigning names. Ordinary PyMC `dims` label positional
 tensors only. Retain ordinary APIs for established models or concrete extension
@@ -37,15 +37,12 @@ unbounded: the slab soft-regularizes, not hard-truncates. For standardized
 predictors, `c2` has squared outcome units. An illustrative slab scale of 2 mg/L
 and `nu=4` gives `InverseGamma(2,8)`, not an unexplained `InverseGamma(2,1)`.
 
-An inline construction, with `X` centered and unit-variance and all scale choices
-elicited in outcome units:
+The inline construction below assumes centered, unit-variance `X` and scale
+choices elicited in outcome units. Supply finite numeric arrays without masks
+for `X` and `y_obs`; named wrapping does not supply an imputation model.
 
-The targeted named API lacks `HalfCauchy` and `InverseGamma`, so this example
-retains their ordinary constructors without changing the prior laws. Convert
-the named scalar `sigma` with `.values` at the ordinary HalfCauchy boundary,
-then explicitly wrap scalar `tau`/`c2` with `dims=()` and positional `local`
-with `dims=("feature",)` for subsequent named arithmetic. This wrapping assumes
-the coefficient order matches `feature_names`; it does not align labels.
+PyMC 6.4.0 provides named `HalfCauchy` and `InverseGamma`, so this construction
+uses named distributions throughout without changing the prior laws:
 
 ```python
 import numpy as np
@@ -59,17 +56,9 @@ with pm.Model(coords=coords) as model:
     y_data = pmd.Data("y_obs", y_obs, dims="obs")
     alpha = pmd.Normal("alpha", mu=intercept_mean, sigma=intercept_scale)
     sigma = pmd.HalfNormal("sigma", sigma=noise_scale)
-    tau = pmd.as_xtensor(
-        pm.HalfCauchy("tau", beta=p0 / (p - p0) * sigma.values / np.sqrt(n)),
-        dims=(),
-    )
-    local = pmd.as_xtensor(
-        pm.HalfCauchy("local", beta=1, dims="feature"), dims=("feature",),
-    )
-    c2 = pmd.as_xtensor(
-        pm.InverseGamma("c2", alpha=nu / 2, beta=nu * slab_scale**2 / 2),
-        dims=(),
-    )
+    tau = pmd.HalfCauchy("tau", beta=p0 / (p - p0) * sigma / np.sqrt(n))
+    local = pmd.HalfCauchy("local", beta=1, dims="feature")
+    c2 = pmd.InverseGamma("c2", alpha=nu / 2, beta=nu * slab_scale**2 / 2)
     z = pmd.Normal("z", 0, 1, dims="feature")
     local_regularized = local * pmd.math.sqrt(c2 / (c2 + tau**2 * local**2))
     beta = pmd.Deterministic("beta", z * tau * local_regularized, dims="feature")

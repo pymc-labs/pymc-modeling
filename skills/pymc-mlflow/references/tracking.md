@@ -13,9 +13,10 @@ check alone does not establish sampling, artifact or tracking compatibility.
 PyMC-Marketing's dependency pins do not govern generic MLflow tracking.
 
 For new custom models, prefer experimental `pymc.dims` distributions and named
-operations when installed versions support the full workflow; keep its warning
-visible. Never rewrite an existing fitted model for tracking. Use ordinary PyMC
-for established models or concrete compatibility limitations and state why;
+operations when installed versions support the full workflow. Describe the
+experimental status explicitly. Never rewrite an existing fitted model for
+tracking. Use ordinary PyMC for established models or concrete compatibility
+limitations and state why;
 preserve package-managed MMM/CLV APIs. Names guide broadcasting, not
 coordinate-value alignment: align input rows yourself and make conversion and
 axis order explicit at ordinary-tensor boundaries.

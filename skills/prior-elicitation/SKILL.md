@@ -48,8 +48,8 @@ quantity's meaning to a distribution, then check its observable implications.
 For new models, prefer `import pymc.dims as pmd` distributions, `pmd.Data`,
 `pmd.Deterministic` and named operations in `pmd.math` when the installed
 PyMC/PyTensor versions support the required workflow. Continue to use `pm.Model`
-and `pm.sample_prior_predictive`. `pymc.dims` is experimental: preserve its warning
-and check the version-matched interfaces, including distribution `core_dims`.
+and `pm.sample_prior_predictive`. State that `pymc.dims` is experimental and
+check the version-matched interfaces, including distribution `core_dims`.
 Dimension names govern broadcasting and contraction, not coordinate-value
 alignment: validate row identities and predictor order before creating data.
 Ordinary PyMC `dims` only label positional tensors.
