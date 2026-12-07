@@ -1,0 +1,40 @@
+# CausalPy Designs, Backends, and Sensitivity Checks
+
+## Verifying Installed Models and Signatures
+
+```python
+import inspect
+import causalpy as cp
+
+print("causalpy:", cp.__version__)
+print("PyMC models:", [n for n in dir(cp.pymc_models) if not n.startswith("_")])
+print(inspect.signature(cp.SyntheticControl.__init__))
+```
+
+## Design-Specific Guidance & Pitfalls
+
+### Synthetic Control (`cp.SyntheticControl`)
+- Uses `cp.pymc_models.WeightedSumFitter` (Dirichlet weights on donors summing to 1, non-negative, no intercept by default) to prevent wild extrapolation.
+- **Donor pool hygiene:** Exclude units that received the treatment, experienced major idiosyncratic shocks, or suffered spillover/cannibalization from the treated unit.
+- **Pre-period fit check:** Inspect `result.plot()` and pre-intervention `R^2`. If the treated unit lies outside the convex hull of donors, simplex weights cannot match its level—check whether de-meaning or DiD is more appropriate.
+- **Weight concentration & leave-one-out:** Inspect posterior donor weights (`beta`); re-fit dropping the highest-weight donor to verify conclusions do not rest on a single control unit.
+
+### Difference-in-Differences (`cp.DifferenceInDifferences`)
+- Standard formula: `"y ~ 1 + group * post_treatment"` (or unit + time fixed effects for panel data).
+- **Parallel trends audit:** Always plot pre-treatment trajectories for treated and control groups and test pre-period event-study / differential-slope terms. Passing a pre-trend test does not prove parallel trends post-treatment, but failing one strongly invalidates naive DiD.
+- **Staggered adoption caution:** Standard two-way fixed effects (TWFE) DiD can be biased under staggered treatment timing with heterogeneous dynamic effects; check whether cohort-specific / Callaway–Sant'Anna-style decomposition is needed.
+
+### Interrupted Time Series (`cp.InterruptedTimeSeries`)
+- Include trend and seasonal terms (`t`, Fourier/calendar indicators, exogenous control series) in the formula so seasonal turns are not mistaken for treatment lift.
+- Inspect residual autocorrelation (`ACF`/`PACF`) in the pre-period; strongly autocorrelated residuals underestimate posterior uncertainty in cumulative impact unless modeled (e.g., AR errors or state-space structure via `pymc-extras`).
+
+### Regression Discontinuity (`cp.RegressionDiscontinuity`)
+- Check running-variable density around `treatment_threshold` (McCrary-style sorting/bunching check) and covariate balance at the cutoff.
+- Compare local linear vs polynomial specifications and multiple bandwidths (`epsilon` / window around threshold); avoid high-degree global polynomials (Gelman & Imbens caution).
+
+## Placebo & Robustness Protocol
+
+Before presenting a causal effect as actionable:
+1. **In-time placebo:** Truncate data to the pre-period only, set a fake treatment date midway through, and verify posterior cumulative impact spans zero.
+2. **In-space placebo (Synthetic Control / panel):** Permute treatment across untreated donor units and compare the treated unit's post/pre RMSPE ratio against the placebo distribution.
+3. **MCMC health:** Pass `sample_kwargs={"random_seed": ..., "draws": ..., "tune": ..., "chains": ...}` and verify zero unresolved divergences, rank R-hat `< 1.01`, and sufficient ESS via `arviz-diagnostics`.

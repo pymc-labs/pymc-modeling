@@ -1,0 +1,53 @@
+{
+  "marketing-env-probe": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/scripts/pymc_hook_cli.py env-probe --marketing",
+        "timeout": 10
+      }
+    ]
+  },
+  "marketing-code-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/scripts/pymc_hook_cli.py pre-tool --marketing",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/scripts/pymc_hook_cli.py post-tool --marketing",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/scripts/pymc_hook_cli.py post-invocation --marketing",
+        "timeout": 10
+      }
+    ]
+  },
+  "marketing-workflow-guard": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/scripts/pymc_hook_cli.py stop --marketing",
+        "timeout": 10
+      }
+    ]
+  }
+}

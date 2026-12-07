@@ -1,0 +1,67 @@
+---
+name: pymc-marketing-mmm
+description: >-
+  Build, calibrate, diagnose, and optimize Marketing Mix Models (MMM) with
+  PyMC-Marketing. Use for standard and multidimensional MMM (geo/channel/funnel),
+  adstock and saturation transformations, Fourier seasonality, time-varying
+  parameters, lift-test calibration, ROAS/mROAS attribution, BudgetOptimizer
+  risk-adjusted budget allocation, and native MMM persistence.
+---
+
+# PyMC-Marketing: Marketing Mix Modeling (MMM)
+
+Build identifiable, decision-relevant Marketing Mix Models and translate
+posterior uncertainty into constrained budget allocations.
+
+## Resolve compatibility first
+
+This guidance targets PyMC-Marketing `1.2.x` (PyMC `>=6.3.1,<6.4.0`, ArviZ
+`1.2+` DataTree, `pymc-extras >=0.15,<0.16`). Do not mutate or downgrade a
+working environment without user confirmation. Inspect installed versions and
+signatures (`inspect.signature(MMM)`, `help(BudgetOptimizer)`) before adapting
+examples to another release.
+
+## Workflow
+
+1. **Audit data and cadence.** Establish target KPI, cadence (weekly or daily),
+   geo/segment dimensions, media spend/impression columns, control covariates
+   (price, promotions, macro demand, holidays), missingness, and strict
+   chronological train/holdout boundaries.
+2. **Declare causal assumptions.** Distinguish confounders (must include or
+   account for) from mediators (e.g., upper-funnel to lower-funnel search) and
+   colliders. Use `pymc-marketing-causal` when structuring DAGs or testing
+   discovery.
+3. **Specify transformations and priors in business units.** Choose adstock
+   (`GeometricAdstock`, `WeibullCDFAdstock`, `DelayedAdstock`) with `l_max`
+   matched to cadence and domain carryover, and saturation (`LogisticSaturation`,
+   `HillSaturation`, `MichaelisMentenSaturation`) scaled to normalized spend.
+   Configure priors explicitly via `Prior(...)` rather than trusting defaults
+   blindly.
+4. **Check prior predictive plausibility.** Simulate prior predictions before
+   fitting; inspect implied baseline vs media share, response scales, and
+   channel ROAS distributions.
+5. **Fit and diagnose thoroughly.** Prefer `nutpie` when installed and
+   compatible, pass an explicit `random_seed`, save raw inference data before
+   postprocessing, and audit divergences, rank R-hat, bulk/tail ESS, MCSE, and
+   posterior predictive fit (using `arviz-diagnostics` when `pymc-core` is installed).
+6. **Calibrate with experiments when available.** Incorporate geo/conversion
+   lift tests via `add_lift_test_measurements` to anchor observational
+   attribution against experimental incrementality, and compare pre- vs
+   post-calibration posteriors.
+7. **Optimize budgets under uncertainty.** Use `BudgetOptimizer` with explicit
+   total budget, realistic per-channel min/max bounds (avoiding extreme
+   extrapolation beyond observed spend), and a declared risk/utility objective
+   that propagates posterior draws.
+8. **Persist reproducibly.** Use native `mmm.save(...)` / `MMM.load(...)` for
+   model restoration; use `pymc-mlflow` (when `pymc-mlops` is installed) for
+   MLflow experiment tracking and artifact governance.
+
+## References
+
+- [MMM specification, multidimensional models, and priors](references/mmm-modeling.md)
+- [Lift-test calibration, attribution, and BudgetOptimizer](references/budget-optimization-and-calibration.md)
+
+Cross-skills when installed:
+- Causal DAGs and discovery: `pymc-marketing-causal`
+- MLflow tracking and MMM persistence caveats: `pymc-mlflow`
+- MCMC diagnostics and LOO/PPC checks: `arviz-diagnostics`

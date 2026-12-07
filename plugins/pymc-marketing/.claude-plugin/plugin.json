@@ -1,0 +1,12 @@
+{
+  "name": "pymc-marketing",
+  "version": "1.2.0",
+  "description": "Bayesian marketing analytics with PyMC-Marketing: MMM & budget optimization, CLV & Bass diffusion, discrete choice & MV-ITS, and causal discovery.",
+  "author": {
+    "name": "PyMC Labs",
+    "url": "https://www.pymc-labs.com"
+  },
+  "homepage": "https://www.pymc-marketing.io",
+  "repository": "https://github.com/pymc-labs/pymc-modeling",
+  "license": "MIT"
+}
