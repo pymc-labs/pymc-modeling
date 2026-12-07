@@ -216,6 +216,12 @@ def plan(
             purpose = "regression"
         elif purpose not in ("regression", "held-out"):
             raise ValueError("revision purpose must be regression or held-out")
+        if purpose == "held-out" and not all(
+            revisions.is_commit_id(ref) for ref in compare
+        ):
+            raise ValueError(
+                "held-out studies require previously pinned full commit IDs"
+            )
         if repeats is None:
             repeats = 6
     elif purpose is not None:
@@ -334,6 +340,13 @@ def plan(
                 arm: revisions.snapshot(REPO, ref, root)
                 for (arm, root), ref in zip(roots.items(), compare, strict=True)
             }
+            if purpose == "held-out" and any(
+                snapshots[arm]["commit"] != ref
+                for arm, ref in zip(roots, compare, strict=True)
+            ):
+                raise ValueError(
+                    "held-out revision did not resolve to the pinned commit ID"
+                )
             if (
                 snapshots["previous"]["exposure_sha256"]
                 == snapshots["candidate"]["exposure_sha256"]
@@ -548,6 +561,7 @@ def finish(run, slot_id, status, seconds, reference, answer=None, handoff_file=N
     }:
         raise ValueError("unknown slot outcome")
     extended = "handoff_applicable" in slot
+    comparison = manifest["protocol"] == revisions.PROTOCOL
     protected = manifest["protocol"] in (3, revisions.PROTOCOL)
     reader = handoff.observe_submission if protected else handoff.read_submission
     if handoff_file is not None and (not extended or status != "submitted"):
@@ -596,9 +610,16 @@ def finish(run, slot_id, status, seconds, reference, answer=None, handoff_file=N
         result["handoff"] = artifact
         if protected:
             absence = None
-            if not slot["handoff_applicable"] and status == "submitted":
+            observed = reason
+            if (
+                not slot["handoff_applicable"]
+                and status == "submitted"
+                and (not comparison or seconds <= manifest["deadline_seconds"])
+            ):
                 _, observed = handoff.observe_submission(handoff_file)
                 absence = {"missing": True, "present": False}.get(observed)
+            if comparison and not slot["handoff_applicable"]:
+                result["handoff_absence"] = {"pass": absence, "reason": observed}
             result["joint"] = content_results.joint(
                 result, artifact, slot["handoff_applicable"], absence
             )
@@ -636,6 +657,8 @@ def report(run):
             )
         if "handoff_applicable" in s and m["protocol"] in (3, revisions.PROTOCOL):
             r.setdefault("joint", {"pass": None, "reason": r["reason"]})
+        if m["protocol"] == revisions.PROTOCOL and s.get("handoff_applicable") is False:
+            r.setdefault("handoff_absence", {"pass": None, "reason": r["reason"]})
         by_task.setdefault(s["task"], {}).setdefault(s["pair"], {})[s["arm"]] = r
 
     def paired(pairs, positive="skills", negative="control"):

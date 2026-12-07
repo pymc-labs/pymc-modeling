@@ -97,6 +97,17 @@ def record(passed, reason, sha=None):
     return {"pass": passed, "reason": reason, "sha256": sha}
 
 
+def consumer_environment(temp):
+    return {
+        "HOME": temp,
+        "TMPDIR": temp,
+        "OPENBLAS_NUM_THREADS": "1",
+        "OMP_NUM_THREADS": "1",
+        "PYTENSOR_FLAGS": "cxx=,mode=FAST_COMPILE",
+        "PATH": os.defpath,
+    }
+
+
 def assess(task, seed, path, case=None, *, reader=read_submission):
     from .catalog import TASKS
 
@@ -113,18 +124,10 @@ def assess(task, seed, path, case=None, *, reader=read_submission):
     header = json.dumps([task, seed, case.answer, context]).encode() + b"\n"
     try:
         with tempfile.TemporaryDirectory(prefix="handoff-") as temp:
-            env = {
-                "HOME": temp,
-                "TMPDIR": temp,
-                "OPENBLAS_NUM_THREADS": "1",
-                "OMP_NUM_THREADS": "1",
-                "PYTENSOR_FLAGS": "cxx=,mode=FAST_COMPILE",
-                "PATH": os.defpath,
-            }
             child = subprocess.run(
                 [sys.executable, "-I", str(HERE / "handoff_worker.py")],
                 cwd=temp,
-                env=env,
+                env=consumer_environment(temp),
                 input=header + raw,
                 capture_output=True,
                 timeout=90,

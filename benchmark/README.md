@@ -38,10 +38,10 @@ use the actual resolved reasoning setting. The default assigns six cases per
 workflow across all 13 workflows, 234 slots in total. Every block of six uses
 all six orderings per workflow. Use `--tasks` and `--repeats` for targeted
 regressions or smaller offline checks. The example seed is for regression.
-For a held-out study freeze both commits first, choose fresh private seeds
-not used for development, qualification or a prior result, and record
-`--purpose held-out`. The purpose records provenance; it cannot detect prior
-exposure to a case.
+For a held-out study freeze both full commit IDs first (moving refs are not
+accepted), choose fresh private seeds not used for development, qualification
+or a prior result, and record `--purpose held-out`. The purpose records
+provenance; it cannot detect prior exposure to a case.
 
 Export one slot at a time as below, but send `benchmark first-message RUN SLOT`
 verbatim. All three arms get the same request and task inputs. For grouped
@@ -54,7 +54,8 @@ Read `benchmark report RUN` per workflow. `science` measures correctness.
 For grouped prediction and tracking, `handoff` measures downstream usability,
 and the primary `joint` endpoint requires both. Tracking abstention requires
 correct science and verified absence of a handoff, with portability inapplicable.
-The report keeps eligible and abstention cases separate. Each endpoint compares
+The report keeps eligible and abstention cases separate, including verified
+absence as its own abstention component. Each endpoint compares
 `previous_minus_control`, `candidate_minus_control`, and
 `candidate_minus_previous` on the same assigned cases, keeping both tie types
 and unknown outcomes. Missing-outcome bounds are not confidence intervals.

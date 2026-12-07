@@ -1,16 +1,19 @@
 """Three-arm revision studies: scheduling, immutable skill bytes and contrasts."""
 
 import hashlib
+import json
+import os
 import platform
 import random
 import re
 import subprocess
+import sys
 import tempfile
-from importlib.metadata import distributions
 from itertools import permutations
 from pathlib import Path
 
-from . import exposure
+from . import exposure, handoff
+from .assessor_runtime import packages
 
 PROTOCOL = 4
 ARMS = ("control", "previous", "candidate")
@@ -50,21 +53,46 @@ def schedule(seed, tasks, repeats):
 
 
 def assessor_environment():
+    probe = Path(__file__).with_name("assessor_runtime.py").resolve()
+    with tempfile.TemporaryDirectory(prefix="assessor-environment-") as temp:
+        isolated = subprocess.run(
+            [sys.executable, "-I", str(probe)],
+            cwd=temp,
+            env=handoff.consumer_environment(temp),
+            capture_output=True,
+            timeout=10,
+        )
+    if isolated.returncode:
+        raise ValueError(
+            f"cannot identify isolated assessor packages: {isolated.stderr.decode().strip()}"
+        )
     return {
         "platform": [
             platform.system(),
             platform.machine(),
             platform.python_implementation(),
         ],
-        "packages": sorted(
-            [dist.metadata["Name"], dist.version] for dist in distributions()
-        ),
+        "controller_packages": packages(),
+        "isolated_consumer_packages": json.loads(isolated.stdout),
     }
+
+
+def is_commit_id(ref):
+    return re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", ref) is not None
 
 
 def _git(repo, *args, **kwargs):
     result = subprocess.run(
-        ["git", "-C", str(repo), *args], stderr=subprocess.PIPE, check=False, **kwargs
+        ["git", "-C", str(repo), *args],
+        env={
+            **os.environ,
+            "GIT_NO_LAZY_FETCH": "1",
+            "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_ALLOW_PROTOCOL": "",
+        },
+        stderr=subprocess.PIPE,
+        check=False,
+        **kwargs,
     )
     if result.returncode:
         raise ValueError(
@@ -122,11 +150,12 @@ def snapshot(repo, ref, dest):
         )
         blobs.seek(0)
         for path, executable, oid in files:
-            actual, kind, size = blobs.readline().split()
-            if (actual, kind) != (oid, b"blob"):
+            header = blobs.readline().split()
+            if len(header) != 3 or header[:2] != [oid, b"blob"]:
                 raise ValueError(f"unavailable committed blob: {path}")
-            data = blobs.read(int(size))
-            if len(data) != int(size) or blobs.read(1) != b"\n":
+            size = int(header[2])
+            data = blobs.read(size)
+            if len(data) != size or blobs.read(1) != b"\n":
                 raise ValueError(f"incomplete committed blob: {path}")
             target = dest / path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -163,11 +192,12 @@ def verify_preflight(manifest, slot, evidence, decision):
         or evidence.get("exposure_sha256") != expected
         or evidence.get("resolved_exposure_sha256") != expected
         or evidence.get("resolved_staged_origins") is not True
+        or evidence.get("fixture_sha256") != slot["fixture_sha256"]
         or evidence.get("first_message_sha256")
         != hashlib.sha256(manifest["request"].encode()).hexdigest()
     ):
         raise ValueError(
-            "no start: effective cards, staged reader, transfer or request mismatch"
+            "no start: effective cards, staged reader, fixture, transfer or request mismatch"
         )
 
 
@@ -210,6 +240,9 @@ def summarize(pairs, paired, task):
             }
             for label, cases in (("eligible", eligible), ("abstention", abstention))
         }
+        row["by_eligibility"]["abstention"]["handoff_absence"] = _contrasts(
+            abstention, paired, "handoff_absence"
+        )
         row["science_run_selection_by_arm"] = {
             arm: dict(
                 Counter(
