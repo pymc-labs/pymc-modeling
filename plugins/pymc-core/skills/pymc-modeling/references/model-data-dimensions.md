@@ -91,7 +91,7 @@ minibatches destroy pairing. Correct `total_size` likelihood scaling and an
 appropriate stochastic optimizer are required; minibatching is not a generic
 speed switch for full-data NUTS or a held-out split.
 
-## Ordinary dims and experimental named computation
+## Ordinary dims and named computation
 
 Ordinary `dims` labels shape; positional broadcasting governs arithmetic.
 `alpha[group_idx]` is still needed to map group effects to observations. Coordinates
@@ -101,7 +101,7 @@ do not join tables, discover membership or reorder arrays.
 and transposition. Supply names for non-scalar raw arrays. A deterministic can
 infer existing xtensor names; explicit dims can reorder them. Distribution
 `core_dims` expresses support semantics, not just batch labels. Ordinary and named
-constructors need not accept identical arguments. Describe the API as experimental.
+constructors need not accept identical arguments.
 
 Use ordinary constructors for an established model or a concrete unsupported
 distribution, transform or integration; state that limitation. At a mixed-API
@@ -135,7 +135,7 @@ before promising reusable prediction.
 Sources: [model API](https://www.pymc.io/projects/docs/en/stable/api/model/core.html),
 [model implementation](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/model/core.py),
 [dimensionality](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dimensionality.html),
-[experimental dims](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dims_module.html).
+[dims and named computation](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dims_module.html).
 
 Release sources:
 

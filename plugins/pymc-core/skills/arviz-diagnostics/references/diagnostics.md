@@ -4,11 +4,11 @@ Examples use the modern ArviZ package family and DataTree APIs. Interval labels
 and plotting details below describe ArviZ 1.3; check version-matched documentation
 rather than mixing legacy InferenceData or matplotlib-Axes recipes.
 
-Prefer experimental `pymc.dims` distributions and named operations for new
-custom models when installed versions support the full workflow; describe the
-experimental status explicitly. Never rewrite an existing fitted model for
-diagnostics. Retain ordinary PyMC for established models or concrete compatibility
-limitations and state why; leave package-managed MMM/CLV interfaces intact.
+Prefer `pymc.dims` distributions and named operations for new custom models when
+installed versions support the full workflow. Never rewrite an existing fitted
+model for diagnostics. Retain ordinary PyMC for established models or concrete
+compatibility limitations and state why; leave package-managed MMM/CLV interfaces
+intact.
 Names govern broadcasting, not coordinate-value alignment: align rows yourself
 and specify conversion and axis order at ordinary-tensor boundaries.
 
@@ -352,7 +352,7 @@ Do not mutate metadata to make absent diagnostics appear present.
 ## Primary sources
 
 - [PyMC dims module](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dims_module.html)
-  for experimental named distributions, operations and coordinate limitations.
+  for named distributions, operations and coordinate limitations.
 - [ArviZ summary](https://arviz-stats.readthedocs.io/en/latest/api/generated/arviz_stats.summary.html),
   [R-hat](https://arviz-stats.readthedocs.io/en/latest/api/generated/arviz_stats.rhat.html),
   [ESS](https://arviz-stats.readthedocs.io/en/latest/api/generated/arviz_stats.ess.html)

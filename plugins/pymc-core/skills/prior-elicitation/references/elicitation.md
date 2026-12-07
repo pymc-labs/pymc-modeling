@@ -120,9 +120,8 @@ NetCDF output needs a compatible backend, such as `h5netcdf` with `h5py`;
 the saved figure uses Matplotlib.
 
 For new models, prefer `pymc.dims` distributions and named data, deterministics
-and math when installed versions support the workflow. The module remains
-experimental; state that status explicitly. Named arithmetic broadcasts by
-dimension name, not coordinate value: ensure `x` and `y` have matching row order
+and math when installed versions support the workflow. Named arithmetic broadcasts
+by dimension name, not coordinate value: ensure `x` and `y` have matching row order
 before assigning `"obs"`. Ordinary PyMC `dims` only label positional tensors.
 Use ordinary APIs for established models or a specific compatibility limitation,
 and explain why. At an interface boundary, `.transpose(...).values` explicitly
@@ -278,4 +277,4 @@ refits when reweighting is unreliable or a local result is consequential.
   and [continuous distributions](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/distributions/continuous.py).
 - [ArviZ sensitivity discussion](https://arviz-devs.github.io/EABM/Chapters/Sensitivity_checks.html)
   and [Kallioinen et al.](https://doi.org/10.1007/s11222-023-10366-5).
-- [PyMC experimental dims and named computation](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dims_module.html).
+- [PyMC dims and named computation](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dims_module.html).

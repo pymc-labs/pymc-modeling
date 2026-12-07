@@ -19,8 +19,8 @@ variance. Distinguish both in plots and reported uncertainty.
 Declare all named data axes in model coords. Validate finite numeric arrays
 without masks before named wrapping: NaNs can pass through, and named shared
 observations do not trigger auto-imputation. Use an explicit missing-data model
-when needed. This example uses experimental named computation and a fixed named
-outcome; do not create placeholder future outcomes.
+when needed. This example uses named computation and a fixed named outcome;
+do not create placeholder future outcomes.
 
 ```python
 import numpy as np

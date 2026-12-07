@@ -125,7 +125,7 @@ Choose either a plugin installation or the Skills CLI/manual copy for a given sk
 - Always use the consuming project's compatible Python environment. Never override dependency pins merely to load a skill or hook.
 
 For new models, prefer `pymc.dims` distributions and named operations when the
-installed APIs support the workflow. The module remains experimental. Preserve
+installed APIs support the workflow. Preserve
 established models and use ordinary PyMC APIs for concrete compatibility
 limitations, explaining the reason and any explicit tensor conversions.
 Dimension names do not join or reorder coordinate values.

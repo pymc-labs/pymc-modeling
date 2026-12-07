@@ -7,12 +7,12 @@ a model-inclusion probability. Selection requires an explicit decision loss and
 leakage-safe validation.
 
 For new hand-written models, prefer `pymc.dims` distributions and named data,
-deterministics and math when installed versions support the workflow. This API
-remains experimental; state that status explicitly. Names control broadcasting
-and contractions, not coordinate-value joins: validate observation identities
-and feature order before assigning names. Ordinary PyMC `dims` label positional
-tensors only. Retain ordinary APIs for established models or concrete extension
-compatibility limits, explaining the reason rather than blanket-converting them.
+deterministics and math when installed versions support the workflow. Names
+control broadcasting and contractions, not coordinate-value joins: validate
+observation identities and feature order before assigning names. Ordinary PyMC
+`dims` label positional tensors only. Retain ordinary APIs for established models
+or concrete extension compatibility limits, explaining the reason rather than
+blanket-converting them.
 
 ## Regularized horseshoe
 
@@ -174,4 +174,4 @@ multilevel broadcasting semantics; do not infer them from the symmetric example.
 - [R2D2M2 research](https://arxiv.org/abs/2208.07132) and
   [CP implementation proposal](https://github.com/pymc-devs/pymc-extras/pull/137).
   The CP implementation should not be assumed identical to every R2D2 prior.
-- [PyMC experimental dims and named computation](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dims_module.html).
+- [PyMC dims and named computation](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dims_module.html).

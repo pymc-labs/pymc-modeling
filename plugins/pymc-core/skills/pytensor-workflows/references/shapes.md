@@ -10,7 +10,7 @@ Most API cautions below refer to PyTensor 3.3.0 and PyMC 6.3.1.
 The conditional guidance targets PyTensor 3.3.7.
 
 Check the linked source against the installed version.
-`pymc.dims` and `pytensor.xtensor` remain experimental.
+For named computation, use `pymc.dims` and `pytensor.xtensor`.
 
 ## Choose the representation
 

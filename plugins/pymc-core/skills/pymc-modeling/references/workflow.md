@@ -78,7 +78,7 @@ plotting backend. NetCDF output also needs a compatible backend, such as
 files in the working directory. Inspect the displayed or saved prior and PPC
 plots for scale, tails and discrepancies.
 
-Use experimental named distributions and arithmetic for this new model. The
+Use named distributions and arithmetic for this new model. The
 outcome is a named constant, not a resizable data container; future prediction
 therefore needs only new predictors and IDs, not placeholder outcomes.
 
