@@ -75,8 +75,9 @@ returns a distribution/axes tuple. Objects are updated in place, and fully fixed
 distributions have nothing to optimize. Specify mass and plotting explicitly.
 Check `.opt.success`, warnings, achieved mass and each quantile; a plausible
 number alone is insufficient. Pass supported parameters explicitly into PyMC,
-e.g. `pm.Normal("theta", mu=fitted.mu, sigma=fitted.sigma)` inside a model.
-The result is not a PyMC distribution or parameter dictionary.
+e.g. `pmd.Normal("theta", mu=fitted.mu, sigma=fitted.sigma)` inside a `pm.Model`,
+with `import pymc.dims as pmd`. The result is not a PyMC distribution or parameter
+dictionary.
 
 Maxent optimizes within the selected family. In 0.28.0 the `fixed_stat` optimizer
 folds its statistic residual into the mass constraint; independently check both
@@ -118,10 +119,20 @@ probability, making it important to distinguish assumptions from the simulator.
 NetCDF output needs a compatible backend, such as `h5netcdf` with `h5py`;
 the saved figure uses Matplotlib.
 
+For new models, prefer `pymc.dims` distributions and named data, deterministics
+and math when installed versions support the workflow. Named arithmetic broadcasts
+by dimension name, not coordinate value: ensure `x` and `y` have matching row order
+before assigning `"obs"`. Ordinary PyMC `dims` only label positional tensors.
+Use ordinary APIs for established models or a specific compatibility limitation,
+and explain why. At an interface boundary, `.transpose(...).values` explicitly
+orders and unwraps a named tensor; `pmd.as_xtensor(tensor, dims=(...))`
+attaches names to known positional axes without reordering or joining labels.
+
 ```python
 import arviz as az
 import numpy as np
 import pymc as pm
+import pymc.dims as pmd
 from scipy.stats import norm
 
 seed = 20260911
@@ -145,12 +156,12 @@ y = 0.5 + 1.2 * x + rng.normal(0.0, noise_sd, 80)
 coords = {"obs": np.arange(x.size)}
 
 with pm.Model(coords=coords) as model:
-    x_data = pm.Data("x", x, dims="obs")
-    alpha = pm.Normal("alpha", mu=0.0, sigma=alpha_sd)
-    beta = pm.Normal("beta", mu=0.0, sigma=beta_sd)
-    mu = pm.Deterministic("mu", alpha + beta * x_data, dims="obs")
-    pm.Normal("response", mu=mu, sigma=noise_sd, observed=y,
-              shape=x_data.shape, dims="obs")
+    x_data = pmd.Data("x", x, dims="obs")
+    y_data = pmd.Data("y", y, dims="obs")
+    alpha = pmd.Normal("alpha", mu=0.0, sigma=alpha_sd)
+    beta = pmd.Normal("beta", mu=0.0, sigma=beta_sd)
+    mu = pmd.Deterministic("mu", alpha + beta * x_data, dims="obs")
+    pmd.Normal("response", mu=mu, sigma=noise_sd, observed=y_data, dims="obs")
     prior = pm.sample_prior_predictive(draws=1000, random_seed=seed)
 
 prior.to_netcdf("prior_predictive_raw.nc")  # Preserve simulation before analysis.
@@ -266,3 +277,4 @@ refits when reweighting is unreliable or a local result is consequential.
   and [continuous distributions](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/distributions/continuous.py).
 - [ArviZ sensitivity discussion](https://arviz-devs.github.io/EABM/Chapters/Sensitivity_checks.html)
   and [Kallioinen et al.](https://doi.org/10.1007/s11222-023-10366-5).
+- [PyMC dims and named computation](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dims_module.html).

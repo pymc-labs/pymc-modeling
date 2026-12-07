@@ -43,6 +43,18 @@ use the dedicated `pymc-extras` skill when installed, starting with
 Multipart requests can use more than one skill. The references below support
 modeling when specialist skills are not installed.
 
+## Choose the tensor interface
+
+Prefer `pymc.dims` distributions and named operations for new models when the
+installed versions support the required workflow. Use named data containers,
+deterministics, reductions, contractions and indexing, not just named distribution
+constructors. Check API compatibility against the installed versions.
+
+Use ordinary PyMC APIs for concrete compatibility limitations or established
+models; state the reason and make tensor conversion boundaries and axis ordering
+explicit. Do not rewrite an existing fitted model merely to change interfaces.
+Neither ordinary `dims=` nor named computation joins or reorders coordinate values.
+
 ## Workflow
 
 1. **Formulate.** State the estimand or prediction target, observation units,

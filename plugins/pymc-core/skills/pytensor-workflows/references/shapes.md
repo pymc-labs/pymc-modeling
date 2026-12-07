@@ -10,14 +10,14 @@ Most API cautions below refer to PyTensor 3.3.0 and PyMC 6.3.1.
 The conditional guidance targets PyTensor 3.3.7.
 
 Check the linked source against the installed version.
-`pymc.dims` and `pytensor.xtensor` remain experimental.
+For named computation, use `pymc.dims` and `pytensor.xtensor`.
 
 ## Choose the representation
 
 | User decision | Recommended representation | Invariant to establish |
 |---|---|---|
-| Dense design matrix, group indexing, ordinary likelihood inputs | `pytensor.tensor` (`pt`) | Explicit positional axes and dtypes |
-| Alignment by dimension name materially clarifies the expression | `pytensor.xtensor` (`px`), with `pymc.dims.math` for named math | Unique names; equal sizes for a shared dimension; explicit conversion boundaries |
+| New PyMC models with supported distributions and operations | `pymc.dims` and `pytensor.xtensor` (`px`), with `pymc.dims.math` for named math | Unique names; equal sizes for a shared dimension; explicit conversion boundaries; no coordinate joins |
+| Standalone positional calculations, established graphs or a concrete unsupported named workflow | `pytensor.tensor` (`pt`) and ordinary PyMC APIs | State any compatibility reason; explicit positional axes and dtypes |
 | Same computation for independent scenarios/observations | Broadcasting, batched contractions, or `pt.vectorize` | Distinguish batch axes from core axes |
 | State depends on previous state | `pytensor.scan` | Step order, initial-state shape/dtype, sequence alignment |
 | Elementwise masking | `pt.where` / `pt.switch` | Both branch expressions are valid over their evaluation domains |

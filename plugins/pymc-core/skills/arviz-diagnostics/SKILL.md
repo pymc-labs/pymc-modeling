@@ -13,6 +13,14 @@ description: >-
 Assess computational health, predictive adequacy and scientific validity
 separately, matching each check to the claim it can support.
 
+For **new custom models**, prefer `pymc.dims` distributions and named operations
+when installed versions support the required workflow. Never rewrite an existing
+fitted model just to diagnose it; retain ordinary PyMC for established models or
+concrete compatibility limitations, stating the reason. Preserve package-managed
+MMM/CLV APIs. Dimension names guide broadcasting, not coordinate-value alignment:
+align input rows yourself, and make tensor conversion and axis order explicit
+at ordinary-tensor boundaries.
+
 ## Workflow
 
 1. **Identify the target and output.** Establish the model, observations,

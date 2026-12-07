@@ -1,6 +1,6 @@
 # Manual PyMC tracking
 
-Generic tracking needs no PyMC-Marketing dependency. This example uses the verified stack:
+Generic tracking needs no PyMC-Marketing dependency. This example targets:
 [PyMC 6.3.2](https://github.com/pymc-devs/pymc/releases/tag/v6.3.2),
 [ArviZ 1.3.0](https://github.com/arviz-devs/arviz/releases/tag/v1.3.0) and
 [MLflow 3.16.1](https://github.com/mlflow/mlflow/releases/tag/v3.16.1).
@@ -8,8 +8,16 @@ Install those packages plus `h5netcdf` and `h5py` in an isolated environment.
 Native PyMC NUTS needs no optional sampler. This is tracking infrastructure,
 not native model restoration, registry publication or a serving endpoint.
 
-This example does not establish compatibility with newer PyMC releases.
+Check the complete round trip against installed versions; a model-construction
+check alone does not establish sampling, artifact or tracking compatibility.
 PyMC-Marketing's dependency pins do not govern generic MLflow tracking.
+
+For new custom models, prefer `pymc.dims` distributions and named operations when
+installed versions support the full workflow. Never rewrite an existing fitted
+model for tracking. Use ordinary PyMC for established models or concrete
+compatibility limitations and state why; preserve package-managed MMM/CLV APIs.
+Names guide broadcasting, not coordinate-value alignment: align input rows
+yourself and make conversion and axis order explicit at ordinary-tensor boundaries.
 
 ## Complete local round trip
 
@@ -19,6 +27,8 @@ exploration and precision requirements; no draw-count threshold certifies infere
 The scratch directory persists after Python exits and is outside the checkout.
 For actual work use managed durable storage instead of OS-cleanable temporary
 storage. Never commit the SQLite database, downloaded artifacts or source data.
+The custom model below uses named predictor and observed-data containers and
+named arithmetic. Sampling and MLflow tracking APIs are unchanged.
 
 ```python
 from hashlib import sha256
@@ -31,6 +41,7 @@ import arviz as az
 import mlflow
 import numpy as np
 import pymc as pm
+import pymc.dims as pmd
 import xarray as xr
 from mlflow.tracking import MlflowClient
 
@@ -51,9 +62,12 @@ np.savez(inputs, x=x, y=y, obs=np.arange(x.size))
 config = dict(draws=500, tune=500, chains=4, cores=1,
               target_accept=0.9, nuts_sampler="pymc", random_seed=seed)
 with pm.Model(coords={"obs": np.arange(x.size)}) as model:
-    alpha = pm.Normal("alpha", 0.0, 1.0)
-    beta = pm.Normal("beta", 0.0, 1.0)
-    pm.Normal("response", alpha + beta * x, 0.5, observed=y, dims="obs")
+    x_data = pmd.Data("x", x, dims="obs")
+    y_data = pmd.Data("response_data", y, dims="obs")
+    alpha = pmd.Normal("alpha", 0.0, 1.0)
+    beta = pmd.Normal("beta", 0.0, 1.0)
+    pmd.Normal("response", alpha + beta * x_data, 0.5,
+               observed=y_data, dims="obs")
 
 with mlflow.start_run(experiment_id=experiment_id,
                       run_name="manual-gaussian", log_system_metrics=False) as run:
@@ -206,6 +220,8 @@ labels cannot justify R-hat, ESS, LOO or posterior claims. Do not globally repla
 
 ## Primary API sources
 
+- [PyMC dims module](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dims_module.html)
+  for experimental named distributions, operations and coordinate limitations.
 - PyMC 6.3.2: [sampling](https://github.com/pymc-devs/pymc/blob/v6.3.2/pymc/sampling/mcmc.py), [likelihood enrichment](https://github.com/pymc-devs/pymc/blob/v6.3.2/pymc/stats/log_density.py).
 - ArviZ-Stats 1.3.0: [summary](https://github.com/arviz-devs/arviz-stats/blob/v1.3.0/src/arviz_stats/summary.py), [LOO fields](https://github.com/arviz-devs/arviz-stats/blob/v1.3.0/src/arviz_stats/loo/loo.py).
 - MLflow 3.16.1: [fluent tracking API](https://github.com/mlflow/mlflow/blob/v3.16.1/mlflow/tracking/fluent.py), [search syntax](https://mlflow.org/docs/3.16.1/ml/search/search-runs/), [artifact download](https://github.com/mlflow/mlflow/blob/v3.16.1/mlflow/artifacts/__init__.py), [system metrics](https://mlflow.org/docs/3.16.1/ml/tracking/system-metrics/).

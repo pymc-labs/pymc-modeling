@@ -31,19 +31,25 @@ Prior-only groups are valid when their prediction target is explicit.
 
 ## Centered and non-centered forms
 
-Choose one branch inside a model with appropriate hyperpriors and coordinates:
+Import `pymc.dims as pmd`. Choose one branch inside a model with named scalar
+hyperpriors and declared `"group"` and `"obs_id"` coordinates. Supply finite
+arrays without masks, checking missingness before named wrapping. A named index
+maps group effects to observations:
 
 ```python
+group_index = pmd.Data("group_index", group_idx, dims="obs_id")
+response_data = pmd.Data("response_data", y, dims="obs_id")
+
 # Centered
-alpha = pm.Normal("alpha", mu=mu, sigma=tau, dims="group")
+alpha = pmd.Normal("alpha", mu=mu, sigma=tau, dims="group")
 
 # Non-centered alternative
-z = pm.Normal("z", 0, 1, dims="group")
-alpha = pm.Deterministic("alpha", mu + tau*z, dims="group")
+z = pmd.Normal("z", 0, 1, dims="group")
+alpha = pmd.Deterministic("alpha", mu + tau*z, dims="group")
 
 # Shared observation mapping
-mu_obs = pm.Deterministic("mu_obs", alpha[group_idx], dims="obs_id")
-pm.Normal("response", mu=mu_obs, sigma=sigma, observed=y, dims="obs_id")
+mu_obs = pmd.Deterministic("mu_obs", alpha.isel(group=group_index), dims="obs_id")
+pmd.Normal("response", mu=mu_obs, sigma=sigma, observed=response_data, dims="obs_id")
 ```
 
 The non-centered generative construction already induces the intended Normal

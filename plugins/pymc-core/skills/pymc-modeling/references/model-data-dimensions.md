@@ -33,13 +33,36 @@ if extending registration, check density, derivatives and predictive generation.
 
 ## Data and observation identity
 
+For new models, prefer named computation when the installed APIs support the
+workflow. Given an aligned predictor matrix `X`, outcome vector `y`, unique
+`row_ids` and ordered `feature_names`:
+
+`pmd.Data` does not inherit ordinary `pm.Data` input checks. Wrapping observations
+also bypasses raw-observation auto-imputation. On the checked PyMC 6.4.0 /
+PyTensor 3.3.7 stack, NaNs pass through, while masked arrays raise
+`NotImplementedError`. Validate concrete, finite numeric arrays without masks
+before `pmd.Data` or `pmd.as_xtensor`; handle missingness with an explicit model
+rather than silently dropping or filling values. Declare each data axis in model
+coords before constructing a named container.
+
 ```python
+import numpy as np
+import pymc as pm
+import pymc.dims as pmd
+
+for name, values in {"X": X, "y": y}.items():
+    if np.ma.isMaskedArray(values) or not np.isfinite(values).all():
+        raise ValueError(
+            f"{name} must be finite and unmasked; model missingness explicitly."
+        )
+
 with pm.Model(coords={"obs_id": row_ids, "feature": feature_names}) as model:
-    x = pm.Data("x", X, dims=("obs_id", "feature"))
-    beta = pm.Normal("beta", 0, 1, dims="feature")
-    sigma = pm.HalfNormal("sigma", 1)
-    mu = pm.Deterministic("mu", pm.math.dot(x, beta), dims="obs_id")
-    pm.Normal("y", mu, sigma, observed=y, shape=x.shape[0], dims="obs_id")
+    x = pmd.Data("x", X, dims=("obs_id", "feature"))
+    y_data = pmd.Data("y_data", y, dims="obs_id")
+    beta = pmd.Normal("beta", 0, 1, dims="feature")
+    sigma = pmd.HalfNormal("sigma", 1)
+    mu = pmd.Deterministic("mu", pmd.math.dot(x, beta, dim="feature"))
+    pmd.Normal("y", mu, sigma, observed=y_data, dims="obs_id")
 ```
 
 Choose priors from the project's units; the example's scales are not universal.
@@ -56,7 +79,7 @@ data in `finally` after prediction, and keep future observations out of the fit.
 `add_coord`/`add_coords` register definitions; `set_dim` requires compatible values.
 Raw `.set_value()` alone does not coordinate model-wide resizing.
 
-Version caution: [PyMC 6.3.1 Data](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/data.py)
+Version caution: ordinary [PyMC 6.3.1 `pm.Data`](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/data.py)
 has no explicit legacy `mutable` argument and rejects generators and masked/NaN
 containers. Missing values passed directly as likelihood observations can trigger
 imputation; that requires a defensible missing-data model, not silent cleaning.
@@ -68,7 +91,7 @@ minibatches destroy pairing. Correct `total_size` likelihood scaling and an
 appropriate stochastic optimizer are required; minibatching is not a generic
 speed switch for full-data NUTS or a held-out split.
 
-## Ordinary dims and experimental named computation
+## Ordinary dims and named computation
 
 Ordinary `dims` labels shape; positional broadcasting governs arithmetic.
 `alpha[group_idx]` is still needed to map group effects to observations. Coordinates
@@ -78,7 +101,14 @@ do not join tables, discover membership or reorder arrays.
 and transposition. Supply names for non-scalar raw arrays. A deterministic can
 infer existing xtensor names; explicit dims can reorder them. Distribution
 `core_dims` expresses support semantics, not just batch labels. Ordinary and named
-constructors need not accept identical arguments. Keep the experimental warning.
+constructors need not accept identical arguments.
+
+Use ordinary constructors for an established model or a concrete unsupported
+distribution, transform or integration; state that limitation. At a mixed-API
+boundary, order named axes explicitly before taking `.values`, and supply axis
+names when wrapping positional outputs with `pmd.as_xtensor`. For example,
+ordinary distribution factories such as `pm.LKJCholeskyCov` can require ordinary
+`.dist()` inputs even when the resulting factor feeds a named `MvNormal`.
 
 PyMC 6.4.0 adds named `Pareto`, `Gumbel`, `Logistic`, `VonMises` and `Triangular` families.
 It also adds named `Bernoulli`, `BetaBinomial`, `Binomial`, `Geometric` and `HyperGeometric` families.
@@ -105,7 +135,7 @@ before promising reusable prediction.
 Sources: [model API](https://www.pymc.io/projects/docs/en/stable/api/model/core.html),
 [model implementation](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/model/core.py),
 [dimensionality](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dimensionality.html),
-[experimental dims](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dims_module.html).
+[dims and named computation](https://www.pymc.io/projects/docs/en/stable/learn/core_notebooks/dims_module.html).
 
 Release sources:
 
