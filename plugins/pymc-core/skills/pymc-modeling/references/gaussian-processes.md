@@ -25,10 +25,11 @@ matter. Measure actual build/compile, gradients, inference and prediction.
 
 ## Mean and covariance assumptions
 
-Lengthscales have input units; amplitude/noise have response units. Use either
-`ls` or `ls_inv`, and match anisotropic scales to `active_dims`. Validate finite
-inputs, symmetry, diagonals and PSD. Jitter is a numerical stabilizer, not noise
-or a repair for an invalid covariance.
+Lengthscales have input units; amplitude has latent-function units, and Gaussian
+observation noise has response units. Use either `ls` or `ls_inv`, and match
+anisotropic scales to `active_dims`. Validate finite inputs, symmetry, diagonals
+and PSD. Jitter is a numerical stabilizer, not noise or a repair for an invalid
+covariance.
 
 | Kernel/mean family | Interpretation and caution |
 |---|---|
@@ -51,12 +52,139 @@ Matern32/52 and RatQuad; compatible stationary sums and scalar amplitudes work,
 but arbitrary covariance products lack a generic spectral implementation. Periodic
 has separate Fourier coefficients. Do not switch kernels merely to compile.
 
+## Hyperparameter priors
+
+For a new smooth, nonperiodic effect, start with **Matérn-5/2** rather than ExpQuad
+unless infinite differentiability is scientifically justified. This is a practical
+starting assumption, not a universal kernel or a way to hide sampler failures.
+Choose roughness and prior scales before selecting a computational approximation.
+
+1. **Keep interpretable units.** Rescale years, distances or currency to convenient
+   units without losing their meaning; retain transformations for prediction.
+   Transform lengthscale thresholds with the inputs. A lengthscale is not a period,
+   and its correlation-distance interpretation depends on the kernel convention.
+2. **Suppress unresolved short scales.** At distinct inputs, very short stationary
+   lengthscales approach independent GP values and can compete with observation
+   noise. Below the effective resolution, changing the lengthscale barely changes
+   the likelihood. Positive support alone does not fix this. Elicit a threshold
+   `ell_lower` and a small probability `P(ell < ell_lower) = p_short`, using both
+   input resolution and scientific knowledge of plausible variation. Do not
+   mechanically use the smallest pairwise gap; repeated inputs remain correlated.
+   This is a tail constraint, not a hard truncation.
+3. **Choose the right tail deliberately.** A Matérn penalized-complexity (PC) range
+   prior suppresses tiny scales while retaining a heavy right tail, allowing
+   nearly constant functions over the observed domain. A suitably calibrated
+   inverse-gamma prior can also suppress implausibly long scales when justified;
+   its tail depends on its shape. Elicit/check quantiles rather than copying
+   parameters. Neither family alone establishes that an effect is present.
+4. **Separate the level from the effect.** At very long scales, a stationary GP
+   approaches a shared random offset and can compete with an intercept or trend.
+   Inspect this geometry. Remove redundant components, impose a scientifically
+   appropriate centering constraint with consistent prediction semantics, or
+   justify an upper-tail restriction. A zero mean function does not constrain
+   realized GP values to sum to zero. A flat GP is not necessarily a zero effect;
+   allow small amplitude as well when absence of an effect is plausible.
+5. **Regularize amplitude and noise too.** Elicit amplitude in latent-function
+   units and noise from the measurement process. For Matérn models on bounded
+   domains, amplitude and lengthscale can remain weakly identified separately
+   even when the fitted function is precise. More densely spaced observations
+   alone need not resolve this; observing variation over a wider domain can help.
+
+### One-dimensional Matérn PC prior
+
+For a fixed-smoothness, one-input-dimension Matérn GP, an exponential prior on
+`z = ell**(-1/2)` gives the PC lengthscale prior:
+
+\[
+z\sim\operatorname{Exponential}(\lambda),\qquad
+\lambda=-\log(p_{\mathrm{short}})\sqrt{\ell_{\mathrm{lower}}},\qquad
+P(\ell<t)=\exp(-\lambda/\sqrt{t}),\quad t>0.
+\]
+
+The calibration is directly on PyMC's `ls`. The paper defines the Matérn range
+as `rho = sqrt(8*nu)/kappa`, whereas PyMC uses `kappa = sqrt(2*nu)/ls`, so
+`rho = 2*ls`: convert a paper-range threshold with `ell_lower = rho_lower/2`.
+Do not silently reuse this one-dimensional derivation for anisotropic kernels or
+other kernel families. The transformed construction uses built-in PyMC
+distributions, so it needs neither a custom density/Jacobian nor an assumed
+pymc-extras PC-prior API.
+
+The talk's age example uses `ell_lower=5` years and `p_short=0.025`; five years
+encodes a smoothness judgment, not a universal data-resolution rule. These are
+illustrative, not defaults. Supply finite `X.shape=(n, 1)` in years and `y`, plus
+an externally justified `known_baseline`, positive amplitude threshold
+`eta_upper` and noise scale `noise_scale` in response units. The amplitude tail
+probability below is also illustrative. This Gaussian example leaves out an
+additional intercept to avoid duplicating the GP's random level.
+
+```python
+import numpy as np
+import pymc as pm
+
+ell_lower = 5.0
+p_short = 0.025
+p_large_eta = 0.05
+
+# Ordinary tensors match the positional pm.gp covariance interface.
+with pm.Model(coords={"obs": np.arange(len(X))}) as model:
+    ell_inv_sqrt = pm.Exponential(
+        "ell_inv_sqrt", lam=-np.log(p_short) * np.sqrt(ell_lower)
+    )
+    ell = pm.Deterministic("ell", ell_inv_sqrt**-2)
+    eta = pm.Exponential("eta", lam=-np.log(p_large_eta) / eta_upper)
+    sigma = pm.HalfNormal("sigma", sigma=noise_scale)
+    covariance = eta**2 * pm.gp.cov.Matern52(1, ls=ell)
+    gp = pm.gp.Marginal(
+        mean_func=pm.gp.mean.Constant(known_baseline), cov_func=covariance
+    )
+    gp.marginal_likelihood("y", X=X, y=y, sigma=sigma, dims="obs")
+    prior = pm.sample_prior_predictive(draws=200, random_seed=42)
+```
+
+`Marginal` integrates out the latent function. For unconditional function draws,
+use a separate prior-check model, recreating the same hyperpriors rather than
+reusing random variables from the fitted-model graph. Supply a finite, ordered
+`X_grid.shape=(n_grid, 1)` covering training and intended prediction inputs in the
+same units and with the same transformations. Do not use `Marginal.conditional`
+for this check: it conditions on the stored training responses.
+
+```python
+with pm.Model(coords={"grid": np.arange(len(X_grid))}) as prior_check_model:
+    ell_inv_sqrt_check = pm.Exponential(
+        "ell_inv_sqrt", lam=-np.log(p_short) * np.sqrt(ell_lower)
+    )
+    ell_check = pm.Deterministic("ell", ell_inv_sqrt_check**-2)
+    eta_check = pm.Exponential("eta", lam=-np.log(p_large_eta) / eta_upper)
+    sigma_check = pm.HalfNormal("sigma", sigma=noise_scale)
+    gp_prior = pm.gp.Latent(
+        mean_func=pm.gp.mean.Constant(known_baseline),
+        cov_func=eta_check**2 * pm.gp.cov.Matern52(1, ls=ell_check),
+    )
+    f_grid = gp_prior.prior("f_grid", X=X_grid, dims="grid")
+    pm.Normal("y_grid", mu=f_grid, sigma=sigma_check, dims="grid")
+    function_prior = pm.sample_prior_predictive(draws=200, random_seed=42)
+```
+
+This model has no observed variables: both latent and noisy grid draws are in
+`function_prior["prior"]["f_grid"]` and `function_prior["prior"]["y_grid"]`.
+
+Check the achieved lower-tail probability and `P(eta > eta_upper)`, not only the
+parameter densities. Draw latent functions as well as noisy observations on an
+ordered grid spanning training and intended prediction inputs; inspect plausible
+wiggles, amplitudes, contrasts and extrapolation. Vary defensible thresholds,
+tail probabilities and amplitude priors in sensitivity checks. Do not choose
+priors just to obtain a preferred fitted curve or a favorable sampling result.
+
+For HSGP, validate the approximation over the prior's plausible short scales
+and long, nearly constant functions, not only one fitted lengthscale. A soft
+lower-tail threshold is not a guaranteed minimum lengthscale for choosing `m`.
+
 ## Exact prediction and uncertainty
 
 ```python
 # X, y, Xnew and hyperparameter values are supplied by the project.
 with pm.Model() as model:
-    gp = pm.gp.Marginal(cov_func=eta**2 * pm.gp.cov.ExpQuad(X.shape[1], ls=ell))
+    gp = pm.gp.Marginal(cov_func=eta**2 * pm.gp.cov.Matern52(X.shape[1], ls=ell))
     gp.marginal_likelihood("y", X=X, y=y, sigma=sigma)
     mean_f, cov_f = gp.predict(Xnew, point=hyperparameter_point)
 ```
@@ -161,4 +289,6 @@ Sources: [GP API](https://www.pymc.io/projects/docs/en/stable/api/gp.html),
 [GP implementation](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/gp/gp.py),
 [covariances](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/gp/cov.py),
 [HSGP in 6.4.0](https://github.com/pymc-devs/pymc/blob/v6.4.0/pymc/gp/hsgp_approx.py),
-[HSGP methodology](https://arxiv.org/abs/2004.11408).
+[HSGP methodology](https://arxiv.org/abs/2004.11408),
+[Bill Engels, Actually using GPs in practice with PyMC, PyData Seattle 2025](https://www.youtube.com/watch?v=OBK_rgcY56I),
+[Fuglstad et al., Constructing Priors that Penalize the Complexity of Gaussian Random Fields, Theorem 2.6](https://arxiv.org/html/1503.00256v3#S2).

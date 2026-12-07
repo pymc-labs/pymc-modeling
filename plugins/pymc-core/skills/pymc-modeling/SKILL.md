@@ -97,7 +97,7 @@ conventions, not universal Bayesian workflow requirements. Choose them for the t
 | Algorithms, backends, budgets and persistence | [Sampling](references/sampling.md) |
 | pymc-extras extensions (marginalization, state-space, distributions, tools) | [PyMC Extras skill](../pymc-extras/SKILL.md) |
 | Variational, Laplace and Pathfinder approximations | [Approximate inference](references/approximate-inference.md) |
-| Covariance models and finite-basis error | [Gaussian processes](references/gaussian-processes.md) |
+| GP hyperpriors, covariance models and finite-basis error | [Gaussian processes](references/gaussian-processes.md) |
 | Temporal dependence, differential equations and forecasting | [Time series](references/time-series.md) |
 | Label invariance and discrete elimination | [Mixtures](references/mixtures.md) |
 | External densities, simulators and predictive callbacks | [Custom likelihoods](references/custom-likelihoods.md) |
