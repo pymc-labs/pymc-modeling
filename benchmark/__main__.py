@@ -14,6 +14,7 @@ def main():
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list", help="list scorable workflows")
+    commands.add_parser("list-outcomes", help="list outcomes-v1 modeling families")
     p = commands.add_parser(
         "plan", help="freeze matched slots in a NEW external directory"
     )
@@ -23,7 +24,7 @@ def main():
     )
     p.add_argument("--seed", type=int, required=True)
     p.add_argument("--repeats", type=int)
-    p.add_argument("--tasks", nargs="+", choices=sorted(study.TASKS))
+    p.add_argument("--tasks", nargs="+")
     p.add_argument("--pilot", action="store_true")
     p.add_argument(
         "--handoff",
@@ -40,6 +41,16 @@ def main():
         nargs=2,
         metavar=("PREVIOUS", "CANDIDATE"),
         help="compare two committed native skill releases and an empty control; six cases per workflow by default",
+    )
+    p.add_argument(
+        "--outcomes",
+        action="store_true",
+        help="run Protocol 5 (outcomes-v1) open-ended artifact-evaluated modeling benchmarks",
+    )
+    p.add_argument(
+        "--deadline",
+        type=int,
+        help="per-slot deadline in seconds (outcomes-v1 only; default 1800)",
     )
     p.add_argument(
         "--purpose",
@@ -99,6 +110,11 @@ def main():
         type=Path,
         help="separate handoff.json from the operator inbox",
     )
+    p.add_argument(
+        "--submission-dir",
+        type=Path,
+        help="participant output/ directory copy in operator inbox (outcomes-v1)",
+    )
     p = commands.add_parser(
         "report", help="report all assigned pairs, including unknowns"
     )
@@ -108,6 +124,8 @@ def main():
         match a.command:
             case "list":
                 out = sorted(study.TASKS)
+            case "list-outcomes":
+                out = sorted(study.outcomes.outcome_tasks())
             case "plan":
                 out = study.plan(
                     a.run,
@@ -120,6 +138,8 @@ def main():
                     a.supplied,
                     compare=a.compare,
                     purpose=a.purpose,
+                    outcomes_mode=a.outcomes,
+                    deadline_seconds=a.deadline,
                 )
             case "first-message":
                 sys.stdout.buffer.write(study.first_message(a.run, a.slot))
@@ -127,8 +147,10 @@ def main():
             case "blind-packet":
                 out = study.blind_packet(a.run)
             case "export":
-                study.export(a.run, a.slot, a.destination)
+                policy = study.export(a.run, a.slot, a.destination)
                 out = {"prepared": str(a.destination)}
+                if policy is not None:
+                    out["mount_policy"] = policy
             case "start":
                 study.start(a.run, a.slot, study.load(a.evidence))
                 out = {"reserved": a.slot, "launched": False}
@@ -141,6 +163,7 @@ def main():
                     a.reference,
                     a.answer,
                     a.handoff_file,
+                    submission_dir=a.submission_dir,
                 )
             case "report":
                 out = study.report(a.run)
