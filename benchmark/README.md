@@ -76,6 +76,24 @@ environments change, run a new matched comparison.
 reservation. Exporting and offline grading do not prove live exposure or
 authorize a launch.
 
+## Protocol 5 (`outcomes-v1`): Open-ended modeling outcomes
+
+The historical Protocols 1–4 suite is retained as a regression check only; its prescribed-model tasks saturate at 100% across arms and must not be used to claim skill effectiveness.
+
+Protocol 5 (`outcomes-v1`) evaluates open-ended modeling decisions across multi-regime tasks without prescribing likelihoods, priors, pooling structures, validation splits, or diagnostic thresholds. Participants read read-only files in `inputs/` (plus read-only staged skills in treated arms) and write declared deliverables into `output/`. The assessor evaluates submitted artifacts in an isolated subprocess (`python -I`, resource limits, network and subprocess guards) without ever executing participant code on the host, reporting four separate components (`predictive`, `computation`, `artifact_integrity`, `leakage_audit`) alongside continuous within-case score contrasts (count CRPS, log score, operational tail Brier score, and stratified calibration).
+
+```bash
+pixi run --locked -e extras python -m benchmark list-outcomes
+pixi run --locked -e extras python -m benchmark plan /private/outcomes-study \
+  /private/identity.json --outcomes --compare PREVIOUS_COMMIT CANDIDATE_COMMIT --seed 321
+pixi run --locked -e extras python -m benchmark export /private/outcomes-study s0001 /transfer/worker-1
+pixi run --locked -e extras python -m benchmark finish /private/outcomes-study s0001 submitted \
+  --seconds 240 --reference evidence/run-1 --submission-dir /private/intake/1/output
+pixi run --locked -e extras python -m benchmark report /private/outcomes-study
+```
+
+Qualify the anchor family (`multi-site-count-forecast`) on public development fixtures against realistic defective baselines before any held-out campaign via `scripts/qualify_count_forecast.py` in the locked `core` worker environment.
+
 ## Historical two-arm protocols
 
 Keep the original native-discovery, fixed native handoff, and direct-supply

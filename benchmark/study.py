@@ -12,9 +12,9 @@ from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import content_results, handoff, revisions, supplied
+from . import content_results, handoff, outcomes, revisions, supplied
 from .catalog import PILOT, TASKS
-from .exposure import HARNESSES, RUNTIME_PROFILES, stage
+from .exposure import HARNESSES, RUNTIME_PROFILES, SKILLS, stage
 
 REPO = Path(__file__).resolve().parents[1]
 ARMS = ("control", "skills")
@@ -180,10 +180,12 @@ def _message_material(slot):
 
 def first_message(run, slot_id):
     manifest, slot = lookup(run, slot_id)
-    if manifest["protocol"] == revisions.PROTOCOL:
+    if manifest["protocol"] in (revisions.PROTOCOL, outcomes.PROTOCOL):
         return manifest["request"].encode()
     if manifest["protocol"] != 3:
-        raise ValueError("only supplied or revision studies freeze the first message")
+        raise ValueError(
+            "only supplied, revision, or outcome studies freeze the first message"
+        )
     return _message_material(slot)[0]
 
 
@@ -199,11 +201,22 @@ def plan(
     *,
     compare=None,
     purpose=None,
+    outcomes_mode=False,
+    deadline_seconds=None,
 ):
     def named(value):
         return isinstance(value, str) and bool(value.strip())
 
     comparison = compare is not None
+    if outcomes_mode and not comparison:
+        raise ValueError("outcomes study requires --compare PREVIOUS CANDIDATE")
+    if deadline_seconds is not None:
+        if not outcomes_mode:
+            raise ValueError(
+                "custom deadline_seconds is supported only for outcomes studies"
+            )
+        if not isinstance(deadline_seconds, int) or deadline_seconds < 60:
+            raise ValueError("deadline_seconds must be an integer >= 60")
     identity_fields = IDENTITY | {"effort"} if comparison else IDENTITY
     if comparison:
         if pilot or handoff_mode or supplied_mode:
@@ -223,7 +236,7 @@ def plan(
                 "held-out studies require previously pinned full commit IDs"
             )
         if repeats is None:
-            repeats = 6
+            repeats = 4 if outcomes_mode else 6
     elif purpose is not None:
         raise ValueError("purpose applies only to a revision comparison")
 
@@ -257,18 +270,22 @@ def plan(
         tasks, repeats = list(handoff.MODULES), 3
     elif repeats is None:
         repeats = 1
-    tasks = list((PILOT if pilot else sorted(TASKS)) if tasks is None else tasks)
+    task_registry = outcomes.outcome_tasks() if outcomes_mode else TASKS
+    profile_map = outcomes.outcome_profiles() if outcomes_mode else RUNTIME_PROFILES
+    tasks = list(
+        (PILOT if pilot else sorted(task_registry)) if tasks is None else tasks
+    )
     if (
         repeats < 1
         or not tasks
         or len(set(tasks)) != len(tasks)
-        or not set(tasks) <= TASKS.keys()
+        or not set(tasks) <= task_registry.keys()
     ):
         raise ValueError("invalid task selection or repeat count")
     if pilot and (tuple(tasks) != PILOT or repeats != 1):
         raise ValueError("pilot fixes two workflows, one pair each")
     runtimes = identity["runtime"]
-    profiles = {RUNTIME_PROFILES[task] for task in tasks}
+    profiles = {profile_map[task] for task in tasks}
     if not named(runtimes) and not (
         isinstance(runtimes, dict)
         and runtimes.keys() == profiles
@@ -277,7 +294,9 @@ def plan(
         raise ValueError(
             f"pin a common runtime or a runtime for each profile: {sorted(profiles)}"
         )
-    if comparison:
+    if outcomes_mode:
+        schedule = outcomes.schedule(seed, tasks, repeats)
+    elif comparison:
         schedule = revisions.schedule(seed, tasks, repeats)
     elif supplied_mode:
         schedule = supplied.schedule(seed)
@@ -286,15 +305,18 @@ def plan(
     slots = []
     for n, (task, fixture_seed, arms) in enumerate(schedule):
         pair = f"p{n + 1:04d}"
-        case = TASKS[task](fixture_seed)
-        files = casefiles(case)
+        case = task_registry[task](fixture_seed)
+        files = outcomes.casefiles(case) if outcomes_mode else casefiles(case)
         metadata = {}
-        if handoff_mode or supplied_mode or (comparison and task in handoff.MODULES):
+        if outcomes_mode:
+            metadata["regime"] = case.regime
+            metadata["task_version"] = case.task_version
+        elif handoff_mode or supplied_mode or (comparison and task in handoff.MODULES):
             handoff.materials(files, task, case)
             metadata["handoff_applicable"] = handoff.applicable(task, case)
         pinned = fixture_id(files)
         runtime = (
-            runtimes[RUNTIME_PROFILES[task]] if isinstance(runtimes, dict) else runtimes
+            runtimes[profile_map[task]] if isinstance(runtimes, dict) else runtimes
         )
         for arm in arms:
             if supplied_mode:
@@ -317,7 +339,9 @@ def plan(
             )
     run = external(run)
     manifest = {
-        "protocol": revisions.PROTOCOL
+        "protocol": outcomes.PROTOCOL
+        if outcomes_mode
+        else revisions.PROTOCOL
         if comparison
         else 3
         if supplied_mode
@@ -325,12 +349,20 @@ def plan(
         if handoff_mode
         else 1,
         "pilot": pilot,
-        "deadline_seconds": 900,
+        "deadline_seconds": (
+            deadline_seconds
+            if deadline_seconds is not None
+            else outcomes.DEFAULT_DEADLINE_SECONDS
+            if outcomes_mode
+            else 900
+        ),
         "seed": seed,
         "identity": identity,
         "revision": revision(comparison),
         "slots": slots,
     }
+    if outcomes_mode:
+        manifest["protocol_version"] = outcomes.PROTOCOL_VERSION
     if comparison:
         with tempfile.TemporaryDirectory(
             prefix=".skill-snapshots-", dir=run.parent
@@ -353,7 +385,9 @@ def plan(
             ):
                 raise ValueError("previous and candidate have identical skill exposure")
             manifest.update(
-                skill_revisions=snapshots, purpose=purpose, request=revisions.REQUEST
+                skill_revisions=snapshots,
+                purpose=purpose,
+                request=outcomes.REQUEST if outcomes_mode else revisions.REQUEST,
             )
             run.mkdir(mode=0o700)
             for arm, root in roots.items():
@@ -373,11 +407,18 @@ def lookup(run, slot_id):
 
 
 def current_case(manifest, slot):
-    comparison = manifest["protocol"] == revisions.PROTOCOL
+    is_outcome = manifest["protocol"] == outcomes.PROTOCOL
+    comparison = manifest["protocol"] in (revisions.PROTOCOL, outcomes.PROTOCOL)
     if manifest["revision"] != revision(comparison):
         raise ValueError(
             "controller, catalog, skills or assessor environment differ from assignment"
         )
+    if is_outcome:
+        case = outcomes.outcome_tasks()[slot["task"]](slot["seed"])
+        files = outcomes.casefiles(case)
+        if fixture_id(files) != slot["fixture_sha256"]:
+            raise ValueError("fixture differs from assignment")
+        return case, files
     case = TASKS[slot["task"]](slot["seed"])
     files = casefiles(case)
     if "handoff_applicable" in slot:
@@ -393,9 +434,19 @@ def export(run, slot_id, dest):
     dest = external(dest)
     if dest.is_relative_to(run.resolve()) or run.resolve().is_relative_to(dest):
         raise ValueError("keep worker material separate from assessor records")
+    harness, arm = manifest["identity"]["harness"], slot["arm"]
+    if manifest["protocol"] == outcomes.PROTOCOL:
+        source = run / ("previous" if arm == "control" else arm)
+        return outcomes.export_workspace(
+            dest,
+            files,
+            harness=harness,
+            arm=arm,
+            skill_source=source,
+            expected_sha256=revisions.expected_exposure(manifest, arm),
+        )
     dest.mkdir(mode=0o700)
     direct = manifest["protocol"] == 3
-    harness, arm = manifest["identity"]["harness"], slot["arm"]
     if manifest["protocol"] == revisions.PROTOCOL:
         source = run / ("previous" if arm == "control" else arm)
         stage(
@@ -415,6 +466,7 @@ def export(run, slot_id, dest):
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("xb") as f:
             f.write(data)
+    return None
 
 
 @contextmanager
@@ -429,17 +481,18 @@ def start(run, slot_id, evidence):
     manifest, slot = lookup(run, slot_id)
     current_case(manifest, slot)
     direct = manifest["protocol"] == 3
-    comparison = manifest["protocol"] == revisions.PROTOCOL
+    is_outcome = manifest["protocol"] == outcomes.PROTOCOL
+    comparison = manifest["protocol"] in (revisions.PROTOCOL, outcomes.PROTOCOL)
     treated = (
         slot["arm"] != "control"
         if comparison
         else not direct and slot["arm"] == "skills"
     )
-    expected = sorted(TASKS) if treated else []
+    expected = sorted(SKILLS) if treated else []
     observed_identity = {**manifest["identity"], "runtime": slot["runtime"]}
     authorized_route = False
     pair_parallel = False
-    if manifest["protocol"] in (2, 3, revisions.PROTOCOL):
+    if manifest["protocol"] in (2, 3, revisions.PROTOCOL, outcomes.PROTOCOL):
         raw, error = handoff.read_submission(
             run / "handoff-qualification.json", MAX_ANSWER
         )
@@ -484,6 +537,10 @@ def start(run, slot_id, evidence):
                 )
         elif comparison:
             revisions.verify_preflight(manifest, slot, evidence, decision)
+    if is_outcome and evidence.get("readonly_inputs_and_skills") is not True:
+        raise ValueError(
+            "no start: outcomes-v1 requires confirmed read-only inputs and skill snapshots"
+        )
     if (
         evidence.get("identity") != observed_identity
         or evidence.get("discovered_skills") != expected
@@ -558,7 +615,18 @@ def score_file(path, case):
     return passed, reason, sha
 
 
-def finish(run, slot_id, status, seconds, reference, answer=None, handoff_file=None):
+def finish(
+    run,
+    slot_id,
+    status,
+    seconds,
+    reference,
+    answer=None,
+    handoff_file=None,
+    *,
+    submission_dir=None,
+    worker_python=None,
+):
     manifest, slot = lookup(run, slot_id)
     if (
         not isinstance(reference, str)
@@ -575,6 +643,80 @@ def finish(run, slot_id, status, seconds, reference, answer=None, handoff_file=N
         "unavailable",
     }:
         raise ValueError("unknown slot outcome")
+    if manifest["protocol"] == outcomes.PROTOCOL:
+        if answer is not None or handoff_file is not None:
+            raise ValueError(
+                "outcomes-v1 uses --submission-dir instead of --answer/--handoff-file"
+            )
+        if submission_dir is not None and status != "submitted":
+            raise ValueError("only submitted status takes a submission directory")
+        case, _ = current_case(manifest, slot)
+        if status in {"infrastructure", "unavailable"}:
+            result = {
+                "slot": slot_id,
+                "pass": None,
+                "reason": status,
+                "seconds": seconds,
+                "reference": reference,
+                "task_version": case.task_version,
+                "regime": case.regime,
+                "artifacts": {},
+                "components": {},
+                "metrics": {},
+            }
+        elif seconds > manifest["deadline_seconds"] or status == "timeout":
+            result = {
+                "slot": slot_id,
+                "pass": False,
+                "reason": "timeout",
+                "seconds": seconds,
+                "reference": reference,
+                "task_version": case.task_version,
+                "regime": case.regime,
+                "artifacts": {},
+                "components": {},
+                "metrics": {},
+            }
+        elif status == "submitted":
+            evaluated = outcomes.assess(
+                slot["task"],
+                slot["seed"],
+                submission_dir,
+                case,
+                worker_python=worker_python,
+            )
+            result = {
+                "slot": slot_id,
+                "seconds": seconds,
+                "reference": reference,
+                **evaluated,
+            }
+        else:
+            result = {
+                "slot": slot_id,
+                "pass": False,
+                "reason": status,
+                "seconds": seconds,
+                "reference": reference,
+                "task_version": case.task_version,
+                "regime": case.regime,
+                "artifacts": {},
+                "components": {},
+                "metrics": {},
+            }
+        with slot_transition(run, slot_id):
+            started = (run / f"{slot_id}.start.json").exists()
+            if status == "unavailable" and started:
+                raise ValueError(
+                    "cannot mark a reserved slot unavailable before launch"
+                )
+            if not started and status != "unavailable":
+                raise ValueError("an eligible attempt must be reserved before launch")
+            save(run / f"{slot_id}.result.json", result)
+        return result
+
+    if submission_dir is not None:
+        raise ValueError("submission_dir is only supported for outcomes-v1 studies")
     extended = "handoff_applicable" in slot
     comparison = manifest["protocol"] == revisions.PROTOCOL
     protected = manifest["protocol"] in (3, revisions.PROTOCOL)
@@ -719,6 +861,31 @@ def report(run):
             },
         }
 
+    if m["protocol"] == outcomes.PROTOCOL:
+        return {
+            "protocol": m["protocol"],
+            "protocol_version": m.get("protocol_version", outcomes.PROTOCOL_VERSION),
+            "manifest_sha256": digest((run / "manifest.json").read_bytes()),
+            "identity": m["identity"],
+            "revision": m["revision"],
+            "skill_revisions": m["skill_revisions"],
+            "purpose": m["purpose"],
+            "tasks": {
+                task: outcomes.summarize(pairs, paired)
+                for task, pairs in by_task.items()
+            },
+            "slot_status_counts": dict(statuses),
+            "interpretation": (
+                "Whole-release native skill exposure evaluated on open-ended modeling "
+                "outcomes across matched multi-regime cases. Negative within-case "
+                "differences favor the first arm for CRPS and Brier score; positive "
+                "differences favor the first arm for log score and CRPS skill score. "
+                "Component checks (predictive, computation, artifact integrity, leakage) "
+                "are reported separately so clean sampling is never conflated with "
+                "predictive adequacy."
+            ),
+        }
+
     if m["protocol"] == revisions.PROTOCOL:
         return {
             "protocol": m["protocol"],
@@ -764,8 +931,8 @@ def report(run):
                     for arm in ARMS
                 }
                 breakdown = {arm: {} for arm in ARMS}
-                for key, outcomes in eligible.items():
-                    for arm, artifact in outcomes.items():
+                for key, arm_outcomes in eligible.items():
+                    for arm, artifact in arm_outcomes.items():
                         selected = pairs[key][arm].get(
                             "science_run_selection", "unobserved"
                         )

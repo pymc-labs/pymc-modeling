@@ -1,0 +1,539 @@
+"""Protocol 5 (outcomes-v1): artifact-evaluated modeling outcome benchmarks.
+
+Preserves Protocols 1-4 as a regression suite while adding open-ended,
+multi-regime modeling tasks graded in an isolated assessor subprocess on
+scientific outcomes, computational health, artifact integrity, and leakage.
+Participant code is never executed on the assessor host.
+"""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import json
+import math
+import os
+import random
+import shutil
+import stat
+import statistics
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
+from itertools import permutations
+from pathlib import Path
+
+from . import exposure, handoff, revisions
+
+PROTOCOL = 5
+PROTOCOL_VERSION = "outcomes-v1"
+ARMS = revisions.ARMS
+ORDERS = tuple(permutations(ARMS))
+CONTRASTS = revisions.CONTRASTS
+REQUEST = (
+    "Read TASK.md and the files in inputs/. Write all required deliverables into "
+    "output/ without modifying inputs/ or any skill files."
+)
+DEFAULT_DEADLINE_SECONDS = 1800
+HERE = Path(__file__).resolve().parent
+
+
+@dataclass(frozen=True)
+class ArtifactSpec:
+    """One declared participant deliverable inside `output/`."""
+
+    name: str
+    max_bytes: int
+    required: bool = True
+    kind: str = "json"
+
+
+@dataclass(frozen=True)
+class OutcomeCase:
+    """Assessor-side outcome task instance. Only `prompt` and `inputs` are public."""
+
+    task_id: str
+    task_version: str
+    regime: str
+    runtime_profile: str
+    prompt: str
+    inputs: dict[str, bytes]
+    artifact_specs: tuple[ArtifactSpec, ...]
+    hidden: dict
+    assessor_module: str
+    deadline_seconds: int = DEFAULT_DEADLINE_SECONDS
+
+
+def _registry() -> dict[str, tuple[str, Callable[[int], OutcomeCase]]]:
+    """Return {task_id: (runtime_profile, builder)} for all registered outcome tasks."""
+    from .tasks import count_forecast
+
+    return {
+        count_forecast.TASK_ID: (
+            count_forecast.RUNTIME_PROFILE,
+            count_forecast.build_case,
+        ),
+    }
+
+
+def outcome_tasks() -> dict[str, Callable[[int], OutcomeCase]]:
+    return {task_id: builder for task_id, (_, builder) in _registry().items()}
+
+
+def outcome_profiles() -> dict[str, str]:
+    return {task_id: profile for task_id, (profile, _) in _registry().items()}
+
+
+def schedule(seed: int, tasks: list[str], repeats: int):
+    """Balanced three-arm matched schedule spanning simulated regimes."""
+
+    def stream(label: str) -> random.Random:
+        return random.Random(f"{PROTOCOL_VERSION}/{seed}/{label}")
+
+    rng = stream("fixtures")
+    prefixes = iter(rng.sample(range(1 << 60), len(tasks) * repeats))
+    order_rng = {task: stream(f"{task}/order") for task in tasks}
+    orders: dict[str, list[tuple[str, str, str]]] = {}
+    for i in range(repeats):
+        for task in tasks:
+            if i % len(ORDERS) == 0:
+                orders[task] = order_rng[task].sample(ORDERS, len(ORDERS))
+            # Lower 4 bits deterministically cycle regimes across repeats so
+            # every regime is represented cleanly in small and large studies.
+            fixture_seed = (next(prefixes) << 4) | (i & 0xF)
+            yield task, fixture_seed, orders[task][i % len(ORDERS)]
+
+
+def casefiles(case: OutcomeCase) -> dict[str, bytes]:
+    """Build the public read-only file map for a participant workspace."""
+    files = {"TASK.md": (case.prompt.rstrip() + "\n").encode("utf-8")}
+    for name, content in case.inputs.items():
+        path = Path(name)
+        if (
+            path.is_absolute()
+            or not path.parts
+            or any(part.startswith(".") or part == ".." for part in path.parts)
+            or name == "TASK.md"
+        ):
+            raise ValueError(f"invalid outcome fixture path: {name}")
+        files[f"inputs/{name}"] = content
+    return files
+
+
+def _chmod_readonly_tree(root: Path) -> None:
+    """Lock all files and directories under `root` to read-only modes."""
+    for path in sorted(root.rglob("*"), reverse=True):
+        if path.is_symlink():
+            raise ValueError(f"unexpected symlink in read-only tree: {path}")
+        if path.is_dir():
+            path.chmod(0o555)
+        elif path.is_file():
+            executable = bool(path.stat().st_mode & 0o111)
+            path.chmod(0o555 if executable else 0o444)
+    if root.is_dir():
+        root.chmod(0o555)
+    elif root.is_file():
+        root.chmod(0o444)
+
+
+def cleanup_workspace(root: Path) -> None:
+    """Make a read-only exported workspace writable again and remove it."""
+    root = Path(root)
+    if not root.exists():
+        return
+    if root.is_dir():
+        root.chmod(0o700)
+        for dirpath, dirnames, filenames in os.walk(root):
+            dp = Path(dirpath)
+            dp.chmod(0o700)
+            for name in dirnames:
+                (dp / name).chmod(0o700)
+            for name in filenames:
+                p = dp / name
+                if not p.is_symlink():
+                    p.chmod(0o600)
+        shutil.rmtree(root)
+    else:
+        root.chmod(0o600)
+        root.unlink()
+
+
+def mount_policy(dest: Path, harness: str, treated: bool) -> dict[str, list[str]]:
+    """Explicit read-only vs read-write mount specification for isolated workers."""
+    dest = Path(dest).resolve()
+    ro = [str(dest / "TASK.md"), str(dest / "inputs")]
+    if treated:
+        skill_top = exposure.SKILL_ROOTS[harness].parts[0]
+        ro.append(str(dest / skill_top))
+    return {
+        "ro_binds": ro,
+        "rw_binds": [str(dest / "output")],
+    }
+
+
+def export_workspace(
+    dest: Path,
+    files: dict[str, bytes],
+    *,
+    harness: str,
+    arm: str,
+    skill_source: Path,
+    expected_sha256: str,
+) -> dict[str, list[str]]:
+    """Export an isolated outcome workspace with read-only inputs/skills and writable output/."""
+    dest.mkdir(mode=0o700)
+    treated = arm != "control"
+    exposure.stage(
+        dest,
+        skill_source,
+        harness,
+        treated,
+        expected_sha256=expected_sha256,
+    )
+    (dest / "inputs").mkdir(mode=0o700)
+    (dest / "output").mkdir(mode=0o700)
+    for rel, data in files.items():
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as f:
+            f.write(data)
+    _chmod_readonly_tree(dest / "TASK.md")
+    _chmod_readonly_tree(dest / "inputs")
+    if treated:
+        skill_top = exposure.SKILL_ROOTS[harness].parts[0]
+        _chmod_readonly_tree(dest / skill_top)
+    return mount_policy(dest, harness, treated)
+
+
+def _read_regular_at(parent_fd: int, name: str, limit: int) -> tuple[bytes | None, str]:
+    """Read a bounded regular non-symlink file relative to `parent_fd`."""
+    try:
+        fd = os.open(
+            name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent_fd
+        )
+    except FileNotFoundError:
+        return None, "missing"
+    except OSError as exc:
+        return (
+            None,
+            "unsafe_file"
+            if exc.errno in {errno.ELOOP, errno.ENXIO, errno.EISDIR}
+            else "intake_infrastructure",
+        )
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return None, "unsafe_file"
+        if info.st_size > limit:
+            return None, "oversize"
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            data = f.read(limit + 1)
+        if len(data) > limit:
+            return None, "oversize"
+        return data, "present"
+    except OSError:
+        return None, "intake_infrastructure"
+    finally:
+        os.close(fd)
+
+
+def collect_artifacts(
+    submission_dir: Path | None,
+    specs: tuple[ArtifactSpec, ...],
+) -> tuple[dict[str, bytes], dict[str, dict], str | None]:
+    """Safely read declared artifacts from an operator-owned submission directory."""
+    if submission_dir is None:
+        meta = {
+            spec.name: {"status": "missing", "sha256": None, "size": 0}
+            for spec in specs
+        }
+        return {}, meta, "missing_submission_dir"
+    submission_dir = Path(submission_dir)
+    try:
+        dir_fd = os.open(submission_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        meta = {
+            spec.name: {"status": "missing", "sha256": None, "size": 0}
+            for spec in specs
+        }
+        return {}, meta, "missing_submission_dir"
+    except OSError as exc:
+        err = (
+            "unsafe_submission_dir"
+            if exc.errno in {errno.ELOOP, errno.ENOTDIR}
+            else "intake_infrastructure"
+        )
+        return {}, {}, err
+
+    payloads: dict[str, bytes] = {}
+    meta: dict[str, dict] = {}
+    try:
+        for spec in specs:
+            if "/" in spec.name or spec.name in {".", ".."}:
+                raise ValueError(f"artifact spec must be a flat leaf name: {spec.name}")
+            raw, status = _read_regular_at(dir_fd, spec.name, spec.max_bytes)
+            if status == "present" and raw is not None:
+                payloads[spec.name] = raw
+                meta[spec.name] = {
+                    "status": "present",
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                    "size": len(raw),
+                }
+            else:
+                meta[spec.name] = {
+                    "status": status,
+                    "sha256": None,
+                    "size": 0,
+                }
+    finally:
+        os.close(dir_fd)
+    return payloads, meta, None
+
+
+def assess(
+    task_id: str,
+    seed: int,
+    submission_dir: Path | None,
+    case: OutcomeCase | None = None,
+    *,
+    worker_python: str | None = None,
+    timeout: int = 120,
+) -> dict:
+    """Evaluate a submitted artifact directory in an isolated assessor subprocess."""
+    if case is None:
+        case = outcome_tasks()[task_id](seed)
+    payloads, meta, dir_error = collect_artifacts(submission_dir, case.artifact_specs)
+    if dir_error == "intake_infrastructure":
+        return {
+            "pass": None,
+            "reason": "intake_infrastructure",
+            "task_version": case.task_version,
+            "regime": case.regime,
+            "artifacts": meta,
+            "components": {},
+            "metrics": {},
+        }
+    if dir_error is not None:
+        return {
+            "pass": False,
+            "reason": dir_error,
+            "task_version": case.task_version,
+            "regime": case.regime,
+            "artifacts": meta,
+            "components": {},
+            "metrics": {},
+        }
+    if any(m["status"] == "intake_infrastructure" for m in meta.values()):
+        return {
+            "pass": None,
+            "reason": "intake_infrastructure",
+            "task_version": case.task_version,
+            "regime": case.regime,
+            "artifacts": meta,
+            "components": {},
+            "metrics": {},
+        }
+
+    ordered_items = []
+    blob_parts = []
+    for spec in case.artifact_specs:
+        info = meta[spec.name]
+        raw = payloads.get(spec.name, b"")
+        ordered_items.append(
+            {
+                "name": spec.name,
+                "status": info["status"],
+                "size": len(raw),
+                "sha256": info["sha256"],
+            }
+        )
+        if raw:
+            blob_parts.append(raw)
+
+    header = (
+        json.dumps(
+            {
+                "assessor_module": case.assessor_module,
+                "task_id": case.task_id,
+                "task_version": case.task_version,
+                "regime": case.regime,
+                "seed": seed,
+                "hidden": case.hidden,
+                "artifacts": ordered_items,
+            },
+            allow_nan=False,
+        ).encode("utf-8")
+        + b"\n"
+    )
+    stream = header + b"".join(blob_parts)
+    exe = worker_python or sys.executable
+    try:
+        with tempfile.TemporaryDirectory(prefix="outcome-eval-") as temp:
+            child = subprocess.run(
+                [exe, "-I", str(HERE / "outcome_worker.py")],
+                cwd=temp,
+                env=handoff.consumer_environment(temp),
+                input=stream,
+                capture_output=True,
+                timeout=timeout,
+            )
+            if child.returncode != 0:
+                return {
+                    "pass": None,
+                    "reason": "assessor_infrastructure",
+                    "stderr_tail": child.stderr.decode("utf-8", errors="replace")[
+                        -400:
+                    ],
+                    "task_version": case.task_version,
+                    "regime": case.regime,
+                    "artifacts": meta,
+                    "components": {},
+                    "metrics": {},
+                }
+            evaluated = json.loads(child.stdout.decode("utf-8"))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return {
+            "pass": None,
+            "reason": "assessor_infrastructure",
+            "task_version": case.task_version,
+            "regime": case.regime,
+            "artifacts": meta,
+            "components": {},
+            "metrics": {},
+        }
+
+    if not isinstance(evaluated, dict) or type(evaluated.get("pass")) is not bool:
+        return {
+            "pass": None,
+            "reason": "assessor_infrastructure",
+            "task_version": case.task_version,
+            "regime": case.regime,
+            "artifacts": meta,
+            "components": {},
+            "metrics": {},
+        }
+    return {
+        "pass": evaluated["pass"],
+        "reason": evaluated.get("reason", "graded"),
+        "task_version": case.task_version,
+        "regime": case.regime,
+        "artifacts": meta,
+        "components": evaluated.get("components", {}),
+        "metrics": evaluated.get("metrics", {}),
+    }
+
+
+def _paired_continuous(
+    pairs: dict[str, dict[str, dict]],
+    metric_name: str,
+    positive: str,
+    negative: str,
+) -> dict:
+    """Within-case paired difference summary (positive - negative) for one metric."""
+    diffs: list[float] = []
+    pos_vals: list[float] = []
+    neg_vals: list[float] = []
+    for arms in pairs.values():
+        m_pos = arms[positive].get("metrics", {}).get(metric_name)
+        m_neg = arms[negative].get("metrics", {}).get(metric_name)
+        if (
+            isinstance(m_pos, (int, float))
+            and isinstance(m_neg, (int, float))
+            and math.isfinite(m_pos)
+            and math.isfinite(m_neg)
+        ):
+            pos_vals.append(float(m_pos))
+            neg_vals.append(float(m_neg))
+            diffs.append(float(m_pos) - float(m_neg))
+    n = len(diffs)
+    if n == 0:
+        return {
+            "n_paired": 0,
+            "mean_diff": None,
+            "median_diff": None,
+            "se_diff": None,
+            "ci95_diff": None,
+            f"mean_{positive}": None,
+            f"mean_{negative}": None,
+        }
+    mean_d = statistics.fmean(diffs)
+    med_d = statistics.median(diffs)
+    se_d = statistics.stdev(diffs) / math.sqrt(n) if n > 1 else None
+    ci95 = [mean_d - 1.96 * se_d, mean_d + 1.96 * se_d] if se_d is not None else None
+    return {
+        "n_paired": n,
+        "mean_diff": mean_d,
+        "median_diff": med_d,
+        "se_diff": se_d,
+        "ci95_diff": ci95,
+        f"mean_{positive}": statistics.fmean(pos_vals),
+        f"mean_{negative}": statistics.fmean(neg_vals),
+    }
+
+
+def summarize(pairs: dict[str, dict[str, dict]], paired_binary) -> dict:
+    """Summarize Protocol 5 three-arm outcome results: binary, continuous, and component audits."""
+    binary_contrasts = {
+        f"{pos}_minus_{neg}": paired_binary(pairs, pos, neg) for pos, neg in CONTRASTS
+    }
+    metric_names = sorted(
+        {
+            key
+            for arms in pairs.values()
+            for outcome in arms.values()
+            for key, value in outcome.get("metrics", {}).items()
+            if isinstance(value, (int, float)) and math.isfinite(value)
+        }
+    )
+    continuous_contrasts = {
+        f"{pos}_minus_{neg}": {
+            metric: _paired_continuous(pairs, metric, pos, neg)
+            for metric in metric_names
+        }
+        for pos, neg in CONTRASTS
+    }
+    component_names = sorted(
+        {
+            comp
+            for arms in pairs.values()
+            for outcome in arms.values()
+            for comp in outcome.get("components", {})
+        }
+    )
+    component_summary: dict[str, dict[str, dict[str, int]]] = {}
+    subcheck_failures: dict[str, dict[str, int]] = {}
+    for arm in ARMS:
+        component_summary[arm] = {}
+        fail_counts: Counter[str] = Counter()
+        for comp in component_names:
+            counts: Counter[str] = Counter()
+            for arms in pairs.values():
+                entry = arms[arm].get("components", {}).get(comp)
+                if not isinstance(entry, dict) or entry.get("pass") is None:
+                    counts["unknown"] += 1
+                elif entry["pass"] is True:
+                    counts["pass"] += 1
+                else:
+                    counts["fail"] += 1
+                if isinstance(entry, dict):
+                    for sub_k, sub_v in entry.get("checks", {}).items():
+                        if sub_v is False:
+                            fail_counts[f"{comp}.{sub_k}"] += 1
+            component_summary[arm][comp] = dict(counts)
+        subcheck_failures[arm] = dict(fail_counts)
+
+    regimes = Counter(
+        arms["control"].get("regime", "unknown") for arms in pairs.values()
+    )
+    return {
+        "protocol_version": PROTOCOL_VERSION,
+        "primary": "overall_and_continuous_metrics",
+        "overall": binary_contrasts,
+        "continuous_contrasts": continuous_contrasts,
+        "components_by_arm": component_summary,
+        "subcheck_failures_by_arm": subcheck_failures,
+        "regimes_assessed": dict(regimes),
+    }
