@@ -80,7 +80,7 @@ def plan(tmp_path, monkeypatch):
     return make
 
 
-def _receipt(run):
+def _receipt(run, **policy):
     receipt = run / "handoff-qualification.json"
     cards = {
         "control": study.digest(study.encoded([])),
@@ -99,6 +99,7 @@ def _receipt(run):
             "owner_authorization_reference": "test only",
             "card_policy_reference": "test only",
             "expected_cards_sha256": cards,
+            **policy,
         },
     )
     return study.digest(receipt.read_bytes()), cards
@@ -127,6 +128,33 @@ def _evidence(run, manifest, slot, receipt):
         "fixture_sha256": slot["fixture_sha256"],
         "first_message_sha256": study.digest(study.first_message(run, slot["id"])),
     }
+
+
+def test_authorized_route_and_parallel_case_order_are_bound_to_receipt(tmp_path, plan):
+    run = tmp_path / "authorized"
+    manifest = plan(run, ["prior-elicitation"], 2)
+    first, second, _, other, *_ = manifest["slots"]
+    route = manifest["identity"]["billing_route"]
+    receipt = _receipt(
+        run,
+        billing_policy="operator-authorized",
+        authorized_route=route,
+        execution_order="parallel-matched-cases",
+    )
+
+    def evidence(slot):
+        observed = _evidence(run, manifest, slot, receipt)
+        del observed["subscription_only"]
+        return {**observed, "authorized_route": route}
+
+    with pytest.raises(ValueError, match="authorized route mismatch"):
+        study.start(run, other["id"], {**evidence(other), "authorized_route": "other"})
+    with pytest.raises(ValueError, match="earlier scheduled slot"):
+        study.start(run, second["id"], evidence(second))
+    study.start(run, other["id"], evidence(other))
+    study.start(run, first["id"], evidence(first))
+    study.finish(run, first["id"], "agent_error", 0.1, "test only")
+    study.start(run, second["id"], evidence(second))
 
 
 @pytest.fixture
