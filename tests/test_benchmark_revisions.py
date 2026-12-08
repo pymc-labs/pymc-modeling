@@ -1,14 +1,23 @@
 """Offline comparisons; fixture receipts do not qualify any actual route."""
 
+import fcntl
+import http.client
+import http.server
+import os
+import stat
 import subprocess
+import sys
+import threading
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, replace
 from itertools import permutations
 
 import pytest
 from test_benchmark_study import IDENTITY
 from test_benchmark_tracked_handoff import tracking_payload
 
-from benchmark import exposure, revisions, study
+from benchmark import dispatch_gate, exposure, revisions, study
 
 
 @pytest.fixture
@@ -118,6 +127,241 @@ def _evidence(run, manifest, slot, receipt):
         "fixture_sha256": slot["fixture_sha256"],
         "first_message_sha256": study.digest(study.first_message(run, slot["id"])),
     }
+
+
+@pytest.fixture
+def wire_slot(tmp_path, plan):
+    run = tmp_path / "wire"
+    manifest = plan(run, ["prior-elicitation"], 1)
+    slot = manifest["slots"][0]
+    evidence = _evidence(run, manifest, slot, _receipt(run))
+    body = study.encoded({"input": manifest["request"]})
+    route = dispatch_gate.Route(
+        manifest["identity"]["billing_route"], "test-account", "http://127.0.0.1"
+    )
+    grant = dispatch_gate.Grant(
+        slot["id"],
+        study.digest((run / "manifest.json").read_bytes()),
+        study.digest(study.encoded(evidence) + b"\n"),
+        "test-native-session",
+        route,
+        0,
+        study.digest(body),
+        dispatch_gate.boot_id(),
+        dispatch_gate.elapsed_ns() + 60_000_000_000,
+    )
+    return run, slot, evidence, grant, body
+
+
+def _dispatch(run, grant, body, transmit, *, route=None, session=None):
+    return dispatch_gate.forward_once(
+        run,
+        grant,
+        native_session=grant.native_session if session is None else session,
+        route=grant.route if route is None else route,
+        body=body,
+        transmit=transmit,
+    )
+
+
+def test_wire_rejects_unreserved_wrong_route_session_or_exact_bytes(wire_slot):
+    run, slot, evidence, grant, body = wire_slot
+
+    def must_not_send(*_):
+        pytest.fail("unapproved request reached the sender")
+
+    with pytest.raises(dispatch_gate.DispatchDenied, match="not reserved"):
+        _dispatch(run, grant, body, must_not_send)
+    study.start(run, slot["id"], evidence)
+    for changed in (
+        replace(grant.route, account_reference="other-account"),
+        replace(grant.route, endpoint="http://127.0.0.1:42"),
+    ):
+        with pytest.raises(dispatch_gate.DispatchDenied, match="authorized"):
+            _dispatch(run, grant, body, must_not_send, route=changed)
+    with pytest.raises(dispatch_gate.DispatchDenied, match="authorized"):
+        _dispatch(run, grant, body, must_not_send, session="other-session")
+    with pytest.raises(dispatch_gate.DispatchDenied, match="authorized"):
+        _dispatch(run, grant, body + b"\n", must_not_send)
+    with pytest.raises(dispatch_gate.DispatchDenied, match="expired"):
+        _dispatch(run, replace(grant, deadline_ns=0), body, must_not_send)
+    with pytest.raises(dispatch_gate.DispatchDenied, match="reservation differs"):
+        _dispatch(run, replace(grant, reservation_sha256="wrong"), body, must_not_send)
+    with pytest.raises(dispatch_gate.DispatchDenied, match="manifest differs"):
+        _dispatch(run, replace(grant, manifest_sha256="wrong"), body, must_not_send)
+    with pytest.raises(dispatch_gate.DispatchDenied, match="different kernel boot"):
+        _dispatch(run, replace(grant, boot_id="past-boot"), body, must_not_send)
+
+
+def test_one_wire_send_on_ambiguous_delivery_and_fresh_sender(wire_slot):
+    run, slot, evidence, grant, body = wire_slot
+    study.start(run, slot["id"], evidence)
+    claim = run / f"{slot['id']}.dispatch-0.json"
+    deliveries = []
+
+    class Drop(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            wire = self.rfile.read(int(self.headers["Content-Length"]))
+            deliveries.append((wire, study.load(claim)))
+            self.close_connection = True
+
+    with http.server.HTTPServer(("127.0.0.1", 0), Drop) as fixture:
+        fixture.timeout = 2
+        host, port = fixture.server_address
+        route = replace(grant.route, endpoint=f"http://{host}:{port}/codex/responses")
+        grant = replace(grant, route=route)
+
+        def transmit(selected, wire, _):
+            _, target = selected.endpoint.split("://", 1)
+            authority, leaf = target.split("/", 1)
+            conn = http.client.HTTPConnection(authority, timeout=2)
+            try:
+                conn.request("POST", f"/{leaf}", wire)
+                return conn.getresponse().status
+            finally:
+                conn.close()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            served = pool.submit(fixture.handle_request)
+            with pytest.raises(http.client.RemoteDisconnected):
+                _dispatch(run, grant, body, transmit)
+            served.result(timeout=3)
+        fresh = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                """import sys
+from pathlib import Path
+from benchmark import dispatch_gate, study
+raw = study.decode(sys.stdin.buffer.read())
+route = dispatch_gate.Route(**raw.pop("route"))
+grant = dispatch_gate.Grant(route=route, **raw)
+try:
+    dispatch_gate.forward_once(Path(sys.argv[1]), grant,
+        native_session=grant.native_session, route=route, body=sys.argv[2].encode(),
+        transmit=lambda *_: sys.exit("unexpected resend"))
+except dispatch_gate.DispatchDenied as exc:
+    print(exc)
+else:
+    sys.exit("unexpected admission")
+""",
+                str(run),
+                body.decode(),
+            ],
+            input=study.encoded(asdict(grant)),
+            capture_output=True,
+            check=True,
+            timeout=10,
+        )
+        assert b"refusing replay" in fresh.stdout
+        result = study.finish(run, slot["id"], "infrastructure", 1, "fixture wire loss")
+        assert result["pass"] is None and result["reason"] == "infrastructure"
+
+    [(wire, observed)] = deliveries
+    assert wire == body
+    assert observed["purpose"] == "initial"
+    assert observed["wire_sha256"] == study.digest(wire)
+
+
+def test_wire_requires_contiguous_grants_from_one_session(wire_slot):
+    run, slot, evidence, grant, body = wire_slot
+    study.start(run, slot["id"], evidence)
+    output = study.encoded({"call_id": "expected", "output": "reader result"})
+    next_grant = replace(grant, ordinal=1, wire_sha256=study.digest(output))
+    seen = []
+
+    def transmit(_route, wire, _deadline_ns):
+        seen.append(wire)
+
+    with pytest.raises(dispatch_gate.DispatchDenied, match="no preceding claim"):
+        _dispatch(run, next_grant, output, transmit)
+    _dispatch(run, grant, body, transmit)
+    with pytest.raises(dispatch_gate.DispatchDenied, match="preceding session"):
+        _dispatch(run, replace(next_grant, native_session="new"), output, transmit)
+    with pytest.raises(dispatch_gate.DispatchDenied, match="authorized"):
+        _dispatch(run, next_grant, output.replace(b"reader", b"forged"), transmit)
+    _dispatch(run, next_grant, output, transmit)
+    assert seen == [body, output]
+
+
+def test_wire_rejects_replay_while_the_first_send_is_in_flight(wire_slot):
+    run, slot, evidence, grant, body = wire_slot
+    study.start(run, slot["id"], evidence)
+    in_flight = threading.Event()
+    release = threading.Event()
+
+    def transmit(_route, wire, _deadline_ns):
+        in_flight.set()
+        assert release.wait(5)
+        return wire
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(_dispatch, run, grant, body, transmit)
+        try:
+            assert in_flight.wait(5)
+            replay = pool.submit(_dispatch, run, grant, body, transmit)
+        finally:
+            release.set()
+        assert pending.result(timeout=5) == body
+        with pytest.raises(dispatch_gate.DispatchDenied, match="replay"):
+            replay.result(timeout=5)
+
+
+def test_wire_keeps_terminal_transition_locked_through_transport(wire_slot):
+    run, slot, evidence, grant, body = wire_slot
+    study.start(run, slot["id"], evidence)
+
+    def transmit(_, wire, deadline_ns):
+        assert deadline_ns == grant.deadline_ns
+        with (run / f"{slot['id']}.lock").open("a") as closer:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(closer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return wire
+
+    assert _dispatch(run, grant, body, transmit) == body
+    study.finish(run, slot["id"], "infrastructure", 1, "fixture terminal")
+    with pytest.raises(dispatch_gate.DispatchDenied, match="closed"):
+        _dispatch(run, replace(grant, ordinal=1), body, transmit)
+
+
+def test_wire_does_not_send_if_elapsed_deadline_passes_during_claim(
+    wire_slot, monkeypatch
+):
+    run, slot, evidence, grant, body = wire_slot
+    study.start(run, slot["id"], evidence)
+    clock = iter((grant.deadline_ns - 1, grant.deadline_ns))
+    monkeypatch.setattr(dispatch_gate, "elapsed_ns", lambda: next(clock))
+    with pytest.raises(
+        dispatch_gate.DispatchDenied, match="expired before transmission"
+    ):
+        _dispatch(run, grant, body, lambda *_: pytest.fail("late dispatch"))
+
+
+@pytest.mark.parametrize("parent", [False, True])
+def test_wire_fails_closed_when_ledger_directory_cannot_sync(
+    wire_slot, monkeypatch, parent
+):
+    run, slot, evidence, grant, body = wire_slot
+    study.start(run, slot["id"], evidence)
+    fsync = os.fsync
+    target = (run.parent if parent else run).stat()
+
+    def fail_directory(fd):
+        info = os.fstat(fd)
+        if stat.S_ISDIR(info.st_mode) and info.st_ino == target.st_ino:
+            raise OSError("fixture disk failure")
+        return fsync(fd)
+
+    def must_not_send(*_):
+        pytest.fail("request sent without durable admission")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fsync", fail_directory)
+        with pytest.raises(dispatch_gate.DispatchDenied, match="durably record"):
+            _dispatch(run, grant, body, must_not_send)
+    if not parent:
+        with pytest.raises(dispatch_gate.DispatchDenied, match="replay"):
+            _dispatch(run, grant, body, must_not_send)
 
 
 def test_frozen_git_snapshots_are_distinct_and_public_cases_match(
