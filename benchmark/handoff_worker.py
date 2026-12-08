@@ -3,6 +3,7 @@
 import json
 import resource
 import sys
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,7 +11,13 @@ from types import SimpleNamespace
 def main():
     resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
     resource.setrlimit(resource.RLIMIT_CPU, (75, 75))
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    # Load only the known package. Adding the checkout to sys.path would
+    # also let its top-level modules shadow the pinned numerical stack.
+    spec = spec_from_file_location("benchmark", Path(__file__).with_name("__init__.py"))
+    package = module_from_spec(spec)
+    sys.modules[spec.name] = package
+    spec.loader.exec_module(package)
+
     from benchmark.handoff import MAX_BYTES, module
     from benchmark.study import decode
 

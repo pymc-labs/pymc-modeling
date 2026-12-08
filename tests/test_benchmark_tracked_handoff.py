@@ -3,12 +3,14 @@
 import base64
 import io
 import json
+import shutil
 from functools import cache
 from zipfile import ZipFile
 
 import numpy as np
 import pytest
 
+from benchmark import handoff as handoff_consumer
 from benchmark import tracking
 from benchmark.handoff import assess
 from benchmark.tracked_handoff import check, classify_selection
@@ -52,6 +54,30 @@ def test_clean_consumer_predicts_from_transferred_synthetic_draws(tmp_path, seed
     # No answer.json or tracking store exists in the consumer's working directory.
     result = assess("pymc-mlflow", seed, handoff, case=case)
     assert result["pass"] is True, result
+
+
+def test_clean_consumer_does_not_import_checkout_shadow(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    worker_package = checkout / "benchmark"
+    shutil.copytree(
+        handoff_consumer.HERE,
+        worker_package,
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    monkeypatch.setattr(handoff_consumer, "HERE", worker_package)
+    marker = checkout / "shadow-imported"
+    (checkout / "pymc.py").write_text(
+        f"open({str(marker)!r}, 'w').close()\nraise ImportError('checkout shadow')\n"
+    )
+    seed = ELIGIBLE_SEEDS[0]
+    case = _case(seed)
+    handoff = tmp_path / "handoff.json"
+    handoff.write_text(json.dumps(tracking_payload(case)))
+
+    result = assess("pymc-mlflow", seed, handoff, case=case)
+
+    assert not marker.exists(), "numeric consumer imported checkout-local pymc.py"
+    assert (result["pass"], result["reason"]) == (True, "ok"), result
 
 
 def test_utf16_handoff_is_invalid_transport(tmp_path):
