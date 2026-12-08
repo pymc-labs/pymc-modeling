@@ -437,6 +437,8 @@ def start(run, slot_id, evidence):
     )
     expected = sorted(TASKS) if treated else []
     observed_identity = {**manifest["identity"], "runtime": slot["runtime"]}
+    authorized_route = False
+    pair_parallel = False
     if manifest["protocol"] in (2, 3, revisions.PROTOCOL):
         raw, error = handoff.read_submission(
             run / "handoff-qualification.json", MAX_ANSWER
@@ -463,6 +465,14 @@ def start(run, slot_id, evidence):
             raise ValueError(
                 "no start: missing or unapproved route qualification for this manifest"
             )
+        if comparison:
+            authorized_route = decision.get("billing_policy") == "operator-authorized"
+            if authorized_route and (
+                decision.get("authorized_route") != observed_identity["billing_route"]
+                or evidence.get("authorized_route") != decision["authorized_route"]
+            ):
+                raise ValueError("no start: operator-authorized route mismatch")
+            pair_parallel = decision.get("execution_order") == "parallel-matched-cases"
         if direct:
             _message_material(slot)
             if (
@@ -480,20 +490,25 @@ def start(run, slot_id, evidence):
         or not all(
             evidence.get(k) is True
             for k in (
-                "subscription_only",
                 "isolated_worker",
                 "no_hooks_commands_or_subagents",
             )
         )
+        or (not authorized_route and evidence.get("subscription_only") is not True)
         or not isinstance(evidence.get("preflight_reference"), str)
         or not evidence["preflight_reference"].strip()
     ):
         raise ValueError(
-            "no start: require matched identity, effective inventory, subscription-only confirmation, isolation and retained preflight evidence"
+            "no start: require matched identity, effective inventory, route confirmation, isolation and retained preflight evidence"
         )
     for earlier in manifest["slots"]:
         if earlier == slot:
             break
+        if pair_parallel and (earlier["task"], earlier["pair"]) != (
+            slot["task"],
+            slot["pair"],
+        ):
+            continue
         if not (run / (earlier["id"] + ".result.json")).exists():
             raise ValueError("finish or mark unavailable earlier scheduled slot first")
     with slot_transition(run, slot_id):
