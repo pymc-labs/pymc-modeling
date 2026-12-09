@@ -28,7 +28,7 @@ from scipy.stats import spearmanr
 from .. import chainstats, outcomes
 
 TASK_ID = "marketing-causal-decision"
-TASK_VERSION = "1.0.0"
+TASK_VERSION = "1.1.0"
 RUNTIME_PROFILE = "marketing"
 ASSESSOR_MODULE = "benchmark.tasks.marketing_decision"
 
@@ -97,8 +97,8 @@ the geo-lift experiment in `inputs/lift_test.json`, the planning constraints in
      `channel_8wk_bounds`.
    - `diagnostics`: object with `divergences_total` (int), `max_rhat` (float),
      `min_ess_bulk` (float), `min_ess_tail` (float).
-   - `causal_notes`: concise plain-text explanation of your causal specification,
-     variable selection, lift-test calibration, and optimization rationale.
+   - `causal_notes`: concise plain-text explanation of your model specification
+     and budget allocation rationale.
 
 3. `output/marketing_pipeline.py`:
    - Self-contained, reproducible Python script reading `inputs/` and writing
@@ -116,11 +116,9 @@ Using the raw customer transaction log in `inputs/transactions.csv`, the target
 customer roster in `inputs/eval_customers.csv`, the planning brief in
 `inputs/decision_brief.json`, and `inputs/DATA_DICTIONARY.md`:
 
-1. Prepare customer-level modeling summaries properly from the raw transaction
-   log and fit a Bayesian customer purchasing and spend model (e.g., Buy-Till-You-Die
-   frequency/recency + monetary value).
-2. Validate your modeling pipeline on an internal holdout split within the
-   calibration period before refitting on the full calibration period.
+1. Fit a Bayesian customer purchasing and spend model to `inputs/transactions.csv`.
+2. Validate your modeling pipeline on an internal holdout split before generating
+   final forecasts.
 3. Forecast future 180-day repeat purchase counts and future 180-day total
    revenue for every `customer_id` in `inputs/eval_customers.csv`.
 

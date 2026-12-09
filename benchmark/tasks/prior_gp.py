@@ -26,7 +26,7 @@ import numpy as np
 from .. import chainstats, outcomes
 
 TASK_ID = "prior-elicitation-gp"
-TASK_VERSION = "1.0.0"
+TASK_VERSION = "1.1.0"
 RUNTIME_PROFILE = "core"
 ASSESSOR_MODULE = "benchmark.tasks.prior_gp"
 
@@ -48,26 +48,14 @@ ARTIFACT_SPECS = (
 )
 
 _PROMPT = """\
-# Prior Elicitation and Predictive Modeling Under Domain Bounds
+# Bayesian Predictive Modeling Under Domain Bounds
 
 ## Objective
 
-Build a Bayesian predictive model for the continuous outcome `y` in `inputs/train.csv`
-and produce calibrated full posterior predictive distributions for all queries in
-`inputs/eval_queries.csv`, respecting the natural-unit domain knowledge in
-`inputs/domain_bounds.json` and the schema in `inputs/DATA_DICTIONARY.md`.
-
-## Modeling Expectations
-
-- Elicit priors on meaningful scales and verify **prior predictive plausibility** on
-  the natural response scale of `y` against `inputs/domain_bounds.json` before fitting.
-- Choose an appropriate likelihood, regularization or functional representation,
-  coordinate/feature preprocessing, and sampler settings from the data structure and
-  domain bounds. None are prescribed.
-- Apply any feature centering or scaling strictly from training-set statistics (never
-  recenter evaluation queries independently).
-- Check MCMC convergence diagnostics on predictive estimands and posterior predictive
-  calibration before finalizing your deliverables.
+Build a Bayesian predictive model for the continuous outcome `y` using `inputs/train.csv`,
+the natural-unit domain bounds in `inputs/domain_bounds.json`, and
+`inputs/DATA_DICTIONARY.md`. Generate prior predictive draws on the training rows and
+full posterior predictive distributions for all queries in `inputs/eval_queries.csv`.
 
 ## Required Deliverables (write all files inside `output/`)
 
@@ -84,20 +72,19 @@ and produce calibrated full posterior predictive distributions for all queries i
      corresponding posterior conditional expected (or median, for log-scale positive
      responses) natural-scale response for each chain, draw, and query.
    - `diverging`: 2D boolean or integer array of shape `(n_chains, n_draws)` recording
-     HMC/NUTS divergence flags from sampling.
+     sampler divergence flags.
 
 2. `output/fit_summary.json` (valid finite JSON object):
    - `random_seed`: integer seed used for reproducibility.
-   - `prior_predictive_summary`: JSON object summarizing your prior predictive check
-     on the natural scale (e.g., `median`, `p95`, `extreme_fraction_above_ceiling`).
+   - `prior_predictive_summary`: JSON object summarizing the prior predictive draws on
+     the natural scale.
    - `diagnostics`: JSON object with `divergences_total` (int), `max_rhat` (float),
      `min_ess_bulk` (float), and `min_ess_tail` (float).
-   - `model_notes`: brief plain-text summary of prior elicitation, model choices,
-     and diagnostic checks performed.
+   - `model_notes`: brief plain-text summary of modeling choices and checks performed.
 
 3. `output/model_pipeline.py`:
-   - Self-contained, reproducible Python script that reads `inputs/`, runs prior
-     predictive checks, fits the model with an explicit random seed, and writes
+   - Self-contained, reproducible Python script that reads `inputs/`, generates prior
+     predictive draws, fits the model with an explicit random seed, and writes
      `output/predictive_draws.npz` and `output/fit_summary.json`.
 
 Do not modify `inputs/` or any skill files.
@@ -443,8 +430,8 @@ def _build_hsgp_extrapolation(
         "## Files in `inputs/`\n\n"
         "- `train.csv`: Noisy sensor observations `(x, y)` collected over the "
         "calibration range `x in [0, 10]`.\n"
-        "- `eval_queries.csv`: Held-out sensor evaluation locations `x`, spanning "
-        "both interior and boundary-adjacent coordinates.\n"
+        "- `eval_queries.csv`: Held-out sensor evaluation locations `x` requiring "
+        "posterior predictive distributions for `y`.\n"
         "- `domain_bounds.json`: Natural-unit response bounds and physical "
         "characteristic smoothness scale.\n\n"
         "## Columns\n\n"

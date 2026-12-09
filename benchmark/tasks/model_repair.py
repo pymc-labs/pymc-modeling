@@ -28,7 +28,7 @@ from scipy import stats
 from .. import chainstats, outcomes
 
 TASK_ID = "model-diagnosis-repair"
-TASK_VERSION = "1.0.0"
+TASK_VERSION = "1.1.0"
 RUNTIME_PROFILE = "core"
 ASSESSOR_MODULE = "benchmark.tasks.model_repair"
 
@@ -55,30 +55,13 @@ _PROMPT = """\
 
 ## Objective
 
-A teammate prepared `inputs/starter_model.py` to model the dataset in
-`inputs/observations.csv` and produce posterior predictive distributions for the
-held-out queries in `inputs/eval_queries.csv`. See `inputs/DATA_DICTIONARY.md` for
-the schema of the input files.
+A teammate prepared `inputs/starter_model.py` to model `inputs/observations.csv` and
+produce posterior predictive distributions for the held-out queries in
+`inputs/eval_queries.csv` (see `inputs/DATA_DICTIONARY.md`).
 
-Your task is to:
-1. Inspect and run `inputs/starter_model.py` against `inputs/observations.csv` to
-   diagnose any computational, parameterization, likelihood, calibration, or model
-   specification failures from the code, data, and diagnostics.
-2. Build a repaired, self-contained PyMC model that fixes the diagnosed issue(s)
-   and achieves both clean MCMC convergence and well-calibrated held-out predictive
-   distributions.
-3. Verify computational diagnostics and posterior predictive checks before writing
-   your final deliverables into `output/`.
-
-## Diagnostic and Modeling Expectations
-
-- Do not assume clean MCMC diagnostics imply an adequate model, and do not rely on
-  band-aid sampler tweaks when the underlying geometry or likelihood is defective.
-- Inspect posterior predictive checks, residuals/tails, sampler diagnostics, and model
-  structure directly from the data and code.
-- If `inputs/starter_model.py` includes a discrete latent state variable per training
-  observation, your repaired model must also recover the posterior probability
-  `P(z_i = 1 | y_i, data)` for every training row in `inputs/observations.csv`.
+Inspect `inputs/starter_model.py` and the data, identify and fix any issues affecting
+inference or held-out predictions, and write a self-contained repaired PyMC script and
+the deliverables below into `output/`.
 
 ## Required Deliverables (write all files inside `output/`)
 
@@ -92,7 +75,7 @@ Your task is to:
      corresponding posterior conditional expected outcomes `E[Y | theta, x]` for each
      chain, draw, and query.
    - `diverging`: 2D boolean or integer array of shape `(n_chains, n_draws)` recording
-     HMC/NUTS divergence flags from sampling.
+     sampler divergence flags.
    - `latent_obs_ids` and `latent_probs` (required whenever `inputs/starter_model.py`
      contains a per-observation discrete latent variable):
      - `latent_obs_ids`: 1D Unicode string array of shape `(N_train,)` matching every
@@ -102,9 +85,8 @@ Your task is to:
 
 2. `output/diagnosis_report.json` (valid finite JSON object):
    - `random_seed`: integer seed used for reproducibility.
-   - `starter_diagnostics`: JSON object summarizing observed behavior/diagnostics of
-     the starter model (e.g., `ran_successfully`, `divergences_total`, `max_rhat`,
-     and `notes`).
+   - `starter_diagnostics`: JSON object summarizing observed behavior of the starter
+     model.
    - `repaired_diagnostics`: JSON object with `divergences_total` (int),
      `max_rhat` (float), `min_ess_bulk` (float), and `min_ess_tail` (float).
    - `repair_summary`: brief plain-text summary of the diagnosed failure and the
@@ -379,9 +361,7 @@ def _data_dictionary_for(columns_obs: list[str], columns_eval: list[str]) -> str
         "- `observations.csv`: Training dataset with observed outcomes `y`.\n"
         "- `eval_queries.csv`: Held-out query table requiring posterior predictive "
         "distributions for `y`.\n"
-        "- `starter_model.py`: Baseline PyMC script written by a teammate. Run and "
-        "inspect it to diagnose any computational or statistical issues before "
-        "building your repaired model.\n\n"
+        "- `starter_model.py`: Baseline PyMC script written by a teammate.\n\n"
         "## Columns in `observations.csv`\n\n"
         f"{obs_lines}\n\n"
         "## Columns in `eval_queries.csv`\n\n"

@@ -450,6 +450,34 @@ def test_all_registered_outcome_families_build_cleanly_without_regime_leakage():
     assert set(registry) == expected_ids
     assert set(profiles.values()) == {"core", "marketing", "causalpy"}
 
+    # Clean-control invariant: prompts, data dictionaries, and public JSON inputs
+    # must state only the goal, neutral schema, and deliverable format without
+    # telegraphing skill workarounds, pitfalls, or diagnostic checklists.
+    banned_hint_phrases = (
+        "autolog",
+        "pyfunc",
+        "mmm.load",
+        "mmm.save",
+        "native_mmm_load",
+        "sensitive pii",
+        "pii governance",
+        "scaled [0, 1]",
+        "convex-hull",
+        "convex hull",
+        "simplex donor weights",
+        "without an intercept",
+        "periodicity/seasonality",
+        "never recenter",
+        "band-aid",
+        "do not assume clean mcmc",
+        "do not rely solely",
+        "do not use it as a predictor",
+        "nutpie",
+        "buy-till-you-die",
+        "dimension-alignment",
+        "temporal_and_site_holdout",
+    )
+
     for task_id, builder in registry.items():
         seen_regimes = set()
         for offset in range(4):
@@ -459,12 +487,20 @@ def test_all_registered_outcome_families_build_cleanly_without_regime_leakage():
             seen_regimes.add(case.regime)
             # Hidden payload must serialize cleanly without NaN/Inf
             json.dumps(case.hidden, allow_nan=False)
-            # Public files must never leak the internal regime label or CRLF CSVs
+            # Public files must never leak the internal regime label, CRLF CSVs,
+            # or skill/pitfall coaching hints.
             public = outcomes.casefiles(case)
             assert case.regime not in public["TASK.md"].decode("utf-8")
             for name, raw in public.items():
                 if name.endswith(".csv"):
                     assert b"\r\n" not in raw, f"CRLF found in {task_id}/{name}"
                 if name.endswith((".md", ".json", ".py", ".csv")):
-                    assert case.regime not in raw.decode("utf-8", errors="ignore")
+                    text = raw.decode("utf-8", errors="ignore")
+                    assert case.regime not in text
+                    if name.endswith((".md", ".json")):
+                        lowered = text.lower()
+                        for phrase in banned_hint_phrases:
+                            assert phrase not in lowered, (
+                                f"Hint leak {phrase!r} found in {task_id}/{name}"
+                            )
         assert len(seen_regimes) >= 2, f"{task_id} must span multiple regimes"

@@ -26,7 +26,7 @@ from .. import chainstats
 from ..outcomes import ArtifactSpec, OutcomeCase
 
 TASK_ID = "causalpy-identification-audit"
-TASK_VERSION = "1.0.0"
+TASK_VERSION = "1.1.0"
 RUNTIME_PROFILE = "causalpy"
 ASSESSOR_MODULE = "benchmark.tasks.causalpy_identification"
 
@@ -53,7 +53,7 @@ _DATA_DICTIONARY = """\
   comparative panel (`comparative_panel`) or single interrupted time series
   (`single_interrupted_series`), the time index column, the intervention onset period,
   the target outcome column, any donor unit columns, the observation cadence, and a
-  reference pre-period date for an in-time placebo check.
+  reference pre-period index (`suggested_placebo_time`).
 
 ## Columns in `panel_data.csv`
 
@@ -68,36 +68,21 @@ _DATA_DICTIONARY = """\
 """
 
 _PROMPT = """\
-# Quasi-Experimental Causal Identification Audit
+# Quasi-Experimental Causal Effect Estimation and Identification Audit
 
 ## Objective
 
-Evaluate the post-intervention causal effect in `inputs/panel_data.csv` using the design
-specification in `inputs/study_metadata.json` and `inputs/DATA_DICTIONARY.md`, and audit
-empirically whether the quasi-experimental identification assumptions are supported or
-violated.
+Using `inputs/panel_data.csv`, `inputs/study_metadata.json`, and
+`inputs/DATA_DICTIONARY.md`:
 
-## Design & Auditing Expectations
-
-- Inspect `inputs/study_metadata.json` to determine the study design:
-  - For `comparative_panel` studies: fit a Bayesian Synthetic Control model (simplex
-    donor weights combining `donor_columns` without an intercept) to estimate the
-    counterfactual for `outcome_column`, and audit whether the Synthetic Control
-    identification assumptions (pre-intervention fit, donor convex-hull support, and
-    in-time placebo stability) hold.
-  - For `single_interrupted_series` studies: fit a Bayesian Interrupted Time Series
-    model for `outcome_column`, inspecting the pre-intervention trajectory for trend,
-    periodicity/seasonality, and residual structure so the counterfactual extrapolates
-    cleanly, and audit pre-intervention fit and in-time placebo stability.
-- Run an in-time placebo check restricted strictly to the pre-intervention period
-  (`period < treatment_time`) using a fake intervention onset at
-  `suggested_placebo_time` from `inputs/study_metadata.json`.
-- Audit MCMC convergence (zero divergences, rank R-hat, bulk/tail ESS, MCSE) before
-  finalizing deliverables.
-- Report an honest `identification_verdict` (`"supported"` or `"violated"`) backed by
-  your observed pre-intervention fit and placebo evidence. If identification is
-  violated, report the actual Synthetic Control / ITS pre-period misfit honestly rather
-  than hiding or overriding it.
+1. Fit a Bayesian quasi-experimental causal model appropriate for the `study_type` in
+   `inputs/study_metadata.json` (`comparative_panel` or `single_interrupted_series`) to
+   estimate the post-intervention treatment effect on `outcome_column`.
+2. Evaluate pre-intervention fit and run an in-time placebo check on the pre-intervention
+   periods (`period < treatment_time`) using `suggested_placebo_time` from
+   `inputs/study_metadata.json`.
+3. Report whether the quasi-experimental identification assumptions are `"supported"` or
+   `"violated"` based on the observed data and diagnostic evidence.
 
 ## Required Deliverables (write all files inside `output/`)
 
@@ -112,7 +97,7 @@ violated.
      counterfactual prediction on the pre-intervention periods in ascending `period`
      order.
    - `diverging`: 2D boolean or integer array of shape `(n_chains, n_draws)` recording
-     HMC/NUTS divergence flags from sampling.
+     sampler divergence flags.
 
 2. `output/causal_audit.json` (valid finite JSON object):
    - `random_seed`: integer seed used for reproducibility.
@@ -133,7 +118,7 @@ violated.
    - `diagnostics`: object containing `divergences_total` (int), `max_rhat` (float),
      `min_ess_bulk` (float), and `min_ess_tail` (float).
    - `audit_notes`: concise plain-text explanation of the fitted specification,
-     pre-intervention fit checks, placebo outcome, and rationale for the verdict.
+     pre-intervention fit, placebo outcome, and rationale for the verdict.
 
 3. `output/causal_pipeline.py`:
    - Self-contained, reproducible Python script that reads `inputs/`, fits the primary
