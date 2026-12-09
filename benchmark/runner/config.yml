@@ -1,0 +1,19 @@
+retry:
+  enabled: false
+  maxRetries: 0
+  modelFallback: false
+  usageAwareFallback: false
+  usageReservePolicy: fail-closed
+  fallbackChains: {}
+autolearn:
+  enabled: false
+memories:
+  enabled: false
+memory:
+  backend: off
+compaction:
+  enabled: false
+tools:
+  commands: false
+telemetry:
+  otlpExportEnabled: false

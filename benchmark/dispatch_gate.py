@@ -13,7 +13,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from . import revisions, study
+from . import outcomes, revisions, study
 
 
 class DispatchDenied(ValueError):
@@ -63,7 +63,7 @@ def _claim(run, grant):
         raise DispatchDenied("dispatch manifest differs from authorization")
     manifest = study.decode(manifest_raw)
     if (
-        manifest["protocol"] != revisions.PROTOCOL
+        manifest["protocol"] not in (revisions.PROTOCOL, outcomes.PROTOCOL)
         or manifest["identity"]["billing_route"] != grant.route.name
         or not any(row["id"] == slot for row in manifest["slots"])
     ):
