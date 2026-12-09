@@ -161,6 +161,7 @@ def _plan_outcome_study(tmp_path: Path, monkeypatch, repeats: int = 2) -> Path:
         _identity(),
         seed=42,
         repeats=repeats,
+        tasks=[cf.TASK_ID],
         compare=("prev", "cand"),
         purpose="regression",
         outcomes_mode=True,
@@ -432,3 +433,38 @@ def test_outcome_study_lifecycle_computes_paired_continuous_contrasts(
         == 2
     )
     assert task_rep["components_by_arm"]["candidate"]["predictive"]["pass"] == 2
+
+
+def test_all_registered_outcome_families_build_cleanly_without_regime_leakage():
+    registry = outcomes.outcome_tasks()
+    profiles = outcomes.outcome_profiles()
+    expected_ids = {
+        "multi-site-count-forecast",
+        "model-diagnosis-repair",
+        "prior-elicitation-gp",
+        "pytensor-dims-debugging",
+        "marketing-causal-decision",
+        "causalpy-identification-audit",
+        "mlops-restoration-audit",
+    }
+    assert set(registry) == expected_ids
+    assert set(profiles.values()) == {"core", "marketing", "causalpy"}
+
+    for task_id, builder in registry.items():
+        seen_regimes = set()
+        for offset in range(4):
+            case = builder(4096 + offset)
+            assert case.task_id == task_id
+            assert case.runtime_profile == profiles[task_id]
+            seen_regimes.add(case.regime)
+            # Hidden payload must serialize cleanly without NaN/Inf
+            json.dumps(case.hidden, allow_nan=False)
+            # Public files must never leak the internal regime label or CRLF CSVs
+            public = outcomes.casefiles(case)
+            assert case.regime not in public["TASK.md"].decode("utf-8")
+            for name, raw in public.items():
+                if name.endswith(".csv"):
+                    assert b"\r\n" not in raw, f"CRLF found in {task_id}/{name}"
+                if name.endswith((".md", ".json", ".py", ".csv")):
+                    assert case.regime not in raw.decode("utf-8", errors="ignore")
+        assert len(seen_regimes) >= 2, f"{task_id} must span multiple regimes"

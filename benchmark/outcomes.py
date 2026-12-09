@@ -69,14 +69,26 @@ class OutcomeCase:
 
 def _registry() -> dict[str, tuple[str, Callable[[int], OutcomeCase]]]:
     """Return {task_id: (runtime_profile, builder)} for all registered outcome tasks."""
-    from .tasks import count_forecast
+    from .tasks import (
+        causalpy_identification,
+        count_forecast,
+        marketing_decision,
+        mlops_restoration,
+        model_repair,
+        prior_gp,
+        pytensor_dims,
+    )
 
-    return {
-        count_forecast.TASK_ID: (
-            count_forecast.RUNTIME_PROFILE,
-            count_forecast.build_case,
-        ),
-    }
+    modules = (
+        count_forecast,
+        model_repair,
+        prior_gp,
+        pytensor_dims,
+        marketing_decision,
+        causalpy_identification,
+        mlops_restoration,
+    )
+    return {mod.TASK_ID: (mod.RUNTIME_PROFILE, mod.build_case) for mod in modules}
 
 
 def outcome_tasks() -> dict[str, Callable[[int], OutcomeCase]]:

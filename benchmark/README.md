@@ -165,3 +165,19 @@ Both `--answer` and `--handoff-file` must name inspected leaves in trusted, oper
 For each task separately, the observed difference is `(skills-only wins − control-only wins) / known pairs`, including ties in that denominator. Also inspect each arm's pass/fail/unknown counts, total scheduled pairs and sharp worst-/best-case differences over **all** assigned pairs. The bounds vary only the unknown binary outcomes; they are **not** confidence intervals. All-fail ties, all-pass ties, and unknown outcomes have different implications even when a headline difference looks similar. Reports never combine different models, harnesses or task mixes. One pair per task offers no estimate of repeatability. For an inferential follow-on, predeclare the population, independent replicate count, aggregation weights and uncertainty analysis before launching it.
 
 Local verification (no agents, tokens or judge): `pixi run --locked -e extras python -m pytest -q tests/test_benchmark_*.py`. This environment includes the ArviZ/PyTensor numerical comparisons. The optional native MLflow round-trip test needs its own MLflow 3.16.1 environment; without MLflow it is reported as skipped. These tests and reference answers demonstrate the mechanics, not a positive treatment effect. There are no live results bundled with this release.
+
+## Protocol 5 (`outcomes-v1`): Open-ended modeling outcomes
+
+Historical Protocols 1-4 remain intact as regression checks. Protocol 5 (`python -m benchmark list-outcomes` and `python -m benchmark plan ... --outcomes`) evaluates seven multi-regime modeling outcome families in kernel-enforced read-only workspaces (`--ro-bind` on `TASK.md`, `inputs/`, and staged skills; writable `output/`), graded in an isolated `python -I` assessor subprocess that never executes participant code:
+
+| Task ID | Runtime | Targeted skills and failure modes |
+|---|---|---|
+| `multi-site-count-forecast` | `core` | Overdispersion, zero inflation, exposure offset scaling, hierarchical pooling on sparse and unseen sites, temporal leakage |
+| `model-diagnosis-repair` | `core` | Centered funnel reparameterization, clean-MCMC misspecified likelihoods, discrete-latent marginalization and recovery (`pymc_extras`) |
+| `prior-elicitation-gp` | `core` | Natural-unit prior predictive plausibility, sparse $p > n$ shrinkage (horseshoe/R2D2), HSGP boundary and extrapolation calibration |
+| `pytensor-dims-debugging` | `core` | Un-updated PyTensor RNG replay, custom `Op` wrong gradients, silent square-grid `(region, product)` axis misalignment (`pymc.dims`) |
+| `marketing-causal-decision` | `marketing` | MMM upper-funnel mediator conditioning, lift-test calibration, marginal-ROAS budget optimization, CLV repeat-count (`N - 1`) and chronological holdout |
+| `causalpy-identification-audit` | `causalpy` | Synthetic Control donor convex-hull violations, ITS seasonal/autocorrelation misspecification, honest identification verdicts |
+| `mlops-restoration-audit` | `marketing` | Explicit `idata.nc` persistence beyond `autolog()`, native `MMM.load` restoration on original revenue scale (avoiding `MMMWrapper` `pyfunc` scaling issues), PII tracking governance |
+
+Run a live three-arm campaign via `python -m benchmark.runner.campaign ASSET_DIR --runtime-dir WORKER_RUNTIME_DIR --purpose held-out`.
