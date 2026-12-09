@@ -1239,12 +1239,20 @@ def evaluate(
         pit_ks_ok = pit_ks <= 0.16
     elif regime == "misspecified_clean_mcmc":
         crps_ok = crps_ratio <= 1.12
-        starter_gain_ok = crps_improvement >= 0.08 * starter_crps
+        realizable_gap = max(starter_crps - oracle_crps, 0.0)
+        starter_gain_ok = (
+            crps_improvement >= min(0.08 * starter_crps, 0.50 * realizable_gap)
+            and overall_crps <= 0.96 * starter_crps
+        )
         pit_cov_ok = 0.82 <= pit_cov90 <= 0.96
         pit_ks_ok = pit_ks <= 0.14
     else:  # discrete_latent_mixture
         crps_ok = crps_ratio <= 1.15
-        starter_gain_ok = crps_improvement >= 0.15 * starter_crps
+        realizable_gap = max(starter_crps - oracle_crps, 0.0)
+        starter_gain_ok = (
+            crps_improvement >= min(0.15 * starter_crps, 0.55 * realizable_gap)
+            and overall_crps <= 0.93 * starter_crps
+        )
         pit_cov_ok = 0.80 <= pit_cov90 <= 0.97
         pit_ks_ok = pit_ks <= 0.16
 

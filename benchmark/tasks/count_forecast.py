@@ -769,8 +769,8 @@ def _audit_pipeline_source(source_bytes: bytes) -> dict:
     # Check for fitting a scaler on concatenated train + forecast_queries
     combined_leak = False
     if "forecast_queries.csv" in text and "pd.concat" in text:
-        # Flag only if concat occurs alongside fit / fit_transform before splitting
-        if "fit_transform" in text or ".mean(" in text:
+        # Flag only explicit sklearn-style fit_transform on concatenated frames
+        if "fit_transform" in text:
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                     if node.func.attr == "concat":

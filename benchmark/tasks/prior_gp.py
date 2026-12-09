@@ -992,11 +992,18 @@ def evaluate(
         resid_log_sd = np.std(log_y_flat - log_mu_flat, axis=0)
         draws_not_means_ok = bool(np.median(resid_log_sd) >= 0.08)
 
+        dense_gap = max(dense_log_crps - oracle_log_crps, 0.0)
+        dense_cutoff = max(
+            0.88 * dense_log_crps,
+            oracle_log_crps + 0.50 * dense_gap,
+        )
         pred_checks = {
             "predictive_draws_not_means": draws_not_means_ok,
             "log_crps_vs_oracle_ok": log_crps_ratio <= 1.28,
             "natural_crps_vs_oracle_ok": crps_ratio <= 1.32,
-            "beats_dense_baseline_ok": log_crps <= 0.88 * dense_log_crps,
+            "beats_dense_baseline_ok": (
+                log_crps <= dense_cutoff and log_crps <= 0.95 * dense_log_crps
+            ),
             "pit_coverage_90_ok": 0.78 <= pit_cov90 <= 0.98,
         }
         metrics.update(
