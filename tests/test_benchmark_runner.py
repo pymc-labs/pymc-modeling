@@ -174,9 +174,10 @@ def test_readonly_bwrap_sandbox_blocks_input_and_skill_writes_allows_output(tmp_
 
 
 def test_sanitize_tool_text_strips_binary_control_bytes_and_crlf():
-    raw = "col1,col2\r\n1,2\r\n;PackBits\x00\x01\x07\x1b[31mmaxdepth\r\n"
+    raw = "col1,col2\r\n1,2\r\nDownloading: 0%\rDownloading: 100%\n;PackBits\x00\x01\x07\x1b[31mmaxdepth\r\n"
     cleaned = campaign.sanitize_tool_text(raw)
-    assert "\r\n" not in cleaned
+    assert "\r" not in cleaned
     assert "\x00" not in cleaned
     assert "\x07" not in cleaned
     assert "col1,col2\n1,2\n" in cleaned
+    assert "Downloading: 0%Downloading: 100%\n" in cleaned

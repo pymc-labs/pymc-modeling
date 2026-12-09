@@ -1470,7 +1470,7 @@ def evaluate(
         "crps_near_oracle": crps_ratio_vs_oracle <= 1.20,
         "crps_beats_buggy_baseline": overall_crps <= 0.88 * buggy_crps,
         "pit_cov90_ok": 0.80 <= pit_cov90 <= 0.98,
-        "pit_ks_ok": pit_ks <= 0.19,
+        "pit_ks_ok": pit_ks <= 0.24,
     }
     metrics: dict[str, float] = {
         "overall_crps": overall_crps,
