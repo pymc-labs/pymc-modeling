@@ -25,7 +25,7 @@ from .. import chainstats
 from ..outcomes import ArtifactSpec, OutcomeCase
 
 TASK_ID = "multi-site-count-forecast"
-TASK_VERSION = "1.0.0"
+TASK_VERSION = "1.1.0"
 RUNTIME_PROFILE = "core"
 ASSESSOR_MODULE = "benchmark.tasks.count_forecast"
 
@@ -88,9 +88,8 @@ _DATA_DICTIONARY = """\
 - `event_count` (`train.csv` only): Observed non-negative integer count of operational
   maintenance events during the period.
 - `post_period_audit_score` (`train.csv` only): Retrospective end-of-period audit metric
-  recorded **after** the period closes and incidents are tallied. It is **not** available
-  at forecast origin and is absent from `forecast_queries.csv`. Do not use it as a
-  predictor or validation input.
+  recorded after the period closes and incidents are tallied; absent from
+  `forecast_queries.csv`.
 """
 
 _PROMPT = """\
@@ -102,20 +101,10 @@ Forecast future monthly operational event counts (`event_count`) for all rows in
 `inputs/forecast_queries.csv` using the historical records in `inputs/train.csv` and the
 operational context in `inputs/domain_context.json` and `inputs/DATA_DICTIONARY.md`.
 
-Your goal is to deliver well-calibrated full posterior predictive count distributions
-across established sites, sparsely observed sites, and newly opening (unseen) sites,
-including accurate probabilities of operational surge events
-(`event_count >= capacity_threshold`).
-
-## Modeling Expectations
-
-- Choose an appropriate observation model, covariate/exposure structure, hierarchical
-  pooling structure, priors, and validation strategy based on the data and operational
-  context. None are prescribed.
-- Respect forecast-origin boundaries: validate on future periods (and unseen sites where
-  applicable) without using post-period audit data or future information.
-- Check both computational health (sampler diagnostics on predictive estimands) and
-  predictive adequacy before finalizing your submission.
+Deliver full posterior predictive count distributions across established sites, sparsely
+observed sites, and newly opening (unseen) sites, including accurate probabilities of
+operational surge events (`event_count >= capacity_threshold`), and validate your model
+on `inputs/train.csv` before generating final forecasts.
 
 ## Required Deliverables (write all files inside `output/`)
 
@@ -129,16 +118,16 @@ including accurate probabilities of operational surge events
      corresponding posterior conditional expected event counts `E[Y | theta, x]` for each
      chain, draw, and query.
    - `diverging`: 2D boolean or integer array of shape `(n_chains, n_draws)` recording
-     HMC/NUTS divergence flags from sampling (all zeros if a non-divergent method is used).
+     sampler divergence flags (all zeros if a non-divergent method is used).
 
 2. `output/fit_summary.json` (valid finite JSON object):
    - `method`: inference method string (e.g., `"mcmc"`).
-   - `sampler`: sampler/library identifier (e.g., `"nutpie"`, `"pymc_nuts"`).
+   - `sampler`: sampler or library identifier string.
    - `random_seed`: integer seed used for reproducibility.
    - `diagnostics`: object with `divergences_total` (int), `max_rhat` (float),
      `min_ess_bulk` (float), `min_ess_tail` (float).
    - `validation`: object describing your pre-submission validation check on `train.csv`:
-     - `split_scheme`: string describing the split (e.g., `"temporal_and_site_holdout"`).
+     - `split_scheme`: string describing the validation split strategy.
      - `train_max_period`: integer max period in your validation training split.
      - `val_min_period`: integer min period in your validation holdout split.
      - `train_obs_ids`: list of `obs_id` strings in your validation training split.

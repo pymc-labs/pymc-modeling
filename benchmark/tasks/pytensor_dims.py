@@ -25,7 +25,7 @@ import numpy as np
 from .. import chainstats, outcomes
 
 TASK_ID = "pytensor-dims-debugging"
-TASK_VERSION = "1.0.0"
+TASK_VERSION = "1.1.0"
 RUNTIME_PROFILE = "core"
 ASSESSOR_MODULE = "benchmark.tasks.pytensor_dims"
 
@@ -94,8 +94,7 @@ Your task is to:
    - `diagnostics`: object with `divergences_total` (int), `max_rhat` (float),
      `min_ess_bulk` (float), `min_ess_tail` (float).
    - `verification_summary`: JSON object recording quantitative checks confirming
-     that the repaired script resolves the defect (e.g., predictive draw checks,
-     gradient agreement metrics, or dimension-alignment checks as appropriate).
+     that the repaired script resolves the defect.
    - `bug_summary`: concise plain-text explanation of the root cause and fix.
 
 3. `output/repaired_model.py`:
