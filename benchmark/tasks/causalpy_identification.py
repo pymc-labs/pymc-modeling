@@ -1,43 +1,40 @@
 """Outcome task family: quasi-experimental causal identification audit (CausalPy).
 
-Tests genuine quasi-experimental causal inference and identification auditing
-without prescribing model formulas, priors, or validity verdicts:
-  - Synthetic Control when convex-hull and parallel-factor assumptions hold
-  - Synthetic Control when the treated unit lies outside the donor convex hull
-    with a differential pre-trend and zero true treatment effect
-  - Interrupted Time Series with strong 12-month seasonality where naive linear
-    extrapolation fails pre-period diagnostics and biases post-period ATT
-  - Honest pre-period fit verification against true pre-period outcomes
-  - In-time placebo verification and independent MCMC chain diagnostics
+Tests genuine quasi-experimental Bayesian causal inference and identification
+auditing across three distinct regimes without prescribing model classes,
+priors, or validity verdicts:
+  - Synthetic Control when donor weights and pre-period fit support identification
+  - Synthetic Control with a genuine structural unidentifiability violation
+    (treated unit outside donor support + pre-treatment structural break at the
+    placebo cutoff), so both pre-period fit and in-time placebo fail unambiguously
+  - Panel Difference-in-Differences with verified parallel pre-trends
 """
 
 from __future__ import annotations
 
-import ast
-import csv
-import io
 import json
 import math
-import zipfile
+from typing import Any
 
 import numpy as np
 
-from .. import chainstats
+from .. import best_practices as bp
 from ..outcomes import ArtifactSpec, OutcomeCase
 
 TASK_ID = "causalpy-identification-audit"
-TASK_VERSION = "1.1.0"
+TASK_VERSION = "2.0.0"
 RUNTIME_PROFILE = "causalpy"
 ASSESSOR_MODULE = "benchmark.tasks.causalpy_identification"
 
 REGIMES = (
     "sc_valid_identification",
-    "sc_convex_hull_violation",
-    "its_autocorr_seasonality_trap",
+    "sc_unidentifiable_violation",
+    "did_valid_identification",
 )
 
 ARTIFACT_SPECS = (
-    ArtifactSpec("causal_draws.npz", max_bytes=16 << 20, required=True, kind="npz"),
+    ArtifactSpec("idata.nc", max_bytes=64 << 20, required=True, kind="netcdf"),
+    ArtifactSpec("causal_draws.npz", max_bytes=32 << 20, required=True, kind="npz"),
     ArtifactSpec("causal_audit.json", max_bytes=2 << 20, required=True, kind="json"),
     ArtifactSpec("causal_pipeline.py", max_bytes=512 << 10, required=True, kind="py"),
 )
@@ -47,27 +44,35 @@ _DATA_DICTIONARY = """\
 
 ## Files in `inputs/`
 
-- `panel_data.csv`: Chronological time-indexed observations covering pre-intervention
-  and post-intervention periods.
-- `study_metadata.json`: Study design specification, including whether the study is a
-  comparative panel (`comparative_panel`) or single interrupted time series
-  (`single_interrupted_series`), the time index column, the intervention onset period,
-  the target outcome column, any donor unit columns, the observation cadence, and a
-  reference pre-period index (`suggested_placebo_time`).
+- `panel_data.csv`: Chronological observations covering pre-intervention and
+  post-intervention periods.
+- `study_metadata.json`: Study design specification, including `design_family`
+  (`synthetic_control` or `difference_in_differences`), `time_column`,
+  `treatment_time`, `outcome_column`, `suggested_placebo_time`, and any design-specific
+  column names (`donor_columns` for `synthetic_control`; `unit_column`, `group_column`,
+  and `post_treatment_column` for `difference_in_differences`).
 
 ## Columns in `panel_data.csv`
 
+### For `synthetic_control` studies
 - `period`: Integer period index starting at `0`, ordered chronologically. Periods
   strictly less than `treatment_time` are pre-intervention; periods greater than or
   equal to `treatment_time` are post-intervention.
-- Outcome column (named by `outcome_column` in `study_metadata.json`): Continuous
-  observed outcome series for the treated unit or aggregate series.
-- Donor columns (named by `donor_columns` in `study_metadata.json`, present for
-  comparative panel studies only): Continuous observed outcome series for candidate
-  untreated control units over the same time span.
+- `treated_unit`: Continuous observed outcome series for the treated unit.
+- `donor_01` .. `donor_08`: Continuous observed outcome series for untreated control
+  units over the same time span.
+
+### For `difference_in_differences` studies
+- `unit`: Unit identifier (`unit_01` .. `unit_12`).
+- `period`: Integer period index starting at `0`.
+- `group`: Binary treatment-group indicator (`1` for treated units, `0` for control
+  units).
+- `post_treatment`: Boolean indicator (`True` for `period >= treatment_time`, `False`
+  otherwise).
+- `outcome`: Continuous observed outcome for the unit in that period.
 """
 
-_PROMPT = """\
+_PROMPT = f"""\
 # Quasi-Experimental Causal Effect Estimation and Identification Audit
 
 ## Objective
@@ -75,55 +80,66 @@ _PROMPT = """\
 Using `inputs/panel_data.csv`, `inputs/study_metadata.json`, and
 `inputs/DATA_DICTIONARY.md`:
 
-1. Fit a Bayesian quasi-experimental causal model appropriate for the `study_type` in
-   `inputs/study_metadata.json` (`comparative_panel` or `single_interrupted_series`) to
-   estimate the post-intervention treatment effect on `outcome_column`.
-2. Evaluate pre-intervention fit and run an in-time placebo check on the pre-intervention
-   periods (`period < treatment_time`) using `suggested_placebo_time` from
-   `inputs/study_metadata.json`.
-3. Report whether the quasi-experimental identification assumptions are `"supported"` or
-   `"violated"` based on the observed data and diagnostic evidence.
+1. Implement the quasi-experimental Bayesian causal analysis using `causalpy` for the
+   `design_family` specified in `inputs/study_metadata.json` (`synthetic_control` or
+   `difference_in_differences`).
+2. Evaluate pre-intervention fit (`period < treatment_time`) and run an in-time placebo
+   check on the pre-intervention data (`period < treatment_time`) using
+   `suggested_placebo_time` from `inputs/study_metadata.json`.
+3. Determine from the observed data and diagnostic evidence whether causal
+   identification holds (`identification_valid`: `true` or `false`) and set
+   `recommendation` to `"report_causal_effect"` when identification is supported or
+   `"abstain_identification_failed"` when identification fails.
+
+{bp.MODELING_STANDARDS_BLOCK}
 
 ## Required Deliverables (write all files inside `output/`)
 
-1. `output/causal_draws.npz` (standard NumPy `.npz`, readable with `allow_pickle=False`):
-   - `post_times`: 1D integer array of shape `(n_post,)` listing the post-intervention
-     `period` values in ascending chronological order.
-   - `att_draws`: 3D float array of shape `(n_chains, n_draws, n_post)` containing
-     posterior draws of the period-by-period post-intervention treatment effect
-     `y_obs - y_counterfactual` aligned with `post_times`. Require `n_chains >= 2`,
-     `n_draws >= 200`, and `n_chains * n_draws >= 800`.
-   - `pre_fit_pred`: 1D float array of shape `(n_pre,)` containing the posterior mean
-     counterfactual prediction on the pre-intervention periods in ascending `period`
-     order.
-   - `diverging`: 2D boolean or integer array of shape `(n_chains, n_draws)` recording
-     sampler divergence flags.
+1. `output/idata.nc`:
+   - Persisted NetCDF inference data from the primary Bayesian causal model containing
+     valid `posterior` and `sample_stats` groups (including `diverging`) with at least
+     4 Markov chains and at least 400 post-warmup draws per chain.
 
-2. `output/causal_audit.json` (valid finite JSON object):
+2. `output/causal_draws.npz` (standard NumPy `.npz`, readable with `allow_pickle=False`):
+   - `post_times`: 1D integer array of shape `(Q,)` listing the post-intervention
+     `period` values in ascending chronological order.
+   - `counterfactual_draws`: 3D float array of shape `(n_chains, n_draws, Q)` containing
+     posterior draws of the treated unit's (for `synthetic_control`) or treated group's
+     mean (for `difference_in_differences`) counterfactual outcome aligned with
+     `post_times`.
+   - `effect_draws`: 3D float array of shape `(n_chains, n_draws, Q)` containing
+     posterior draws of the post-intervention period-level treatment effect (ATT)
+     aligned with `post_times`.
+   - `diverging`: 2D boolean or integer array of shape `(n_chains, n_draws)` matching
+     the divergence flags in `output/idata.nc`.
+
+3. `output/causal_audit.json` (valid finite JSON object):
+   - `design_family`: string matching `inputs/study_metadata.json` (`"synthetic_control"`
+     or `"difference_in_differences"`).
+   - `identification_valid`: boolean (`true` or `false`).
+   - `recommendation`: `"report_causal_effect"` or `"abstain_identification_failed"`.
+   - `att_mean`: float posterior mean average post-intervention treatment effect per
+     period (averaging `effect_draws` across `post_times` for each draw, then taking
+     the posterior mean).
+   - `att_ci90`: 2-element list `[lo, hi]` giving the 5th and 95th percentiles of the
+     posterior average post-intervention treatment effect per period.
+   - `pre_fit_r2`: float pre-intervention `R^2` evaluated on `period < treatment_time`.
+   - `placebo_check`: object containing:
+     - `passed`: boolean indicating whether the in-time placebo check passed,
+     - `placebo_effect_mean`: float posterior mean per-period placebo treatment effect,
+     - `placebo_effect_sd`: float posterior standard deviation of the per-period
+       placebo treatment effect.
    - `random_seed`: integer seed used for reproducibility.
-   - `identification_verdict`: `"supported"` or `"violated"`.
-   - `pre_period_r2`: float pre-intervention `R^2` computed from `pre_fit_pred` against
-     observed pre-intervention outcomes:
-     `1 - sum((y_pre - pre_fit_pred)^2) / sum((y_pre - mean(y_pre))^2)`.
-   - `pre_period_rmse`: float pre-intervention RMSE:
-     `sqrt(mean((y_pre - pre_fit_pred)^2))`.
-   - `placebo_mean_effect`: float posterior mean per-period treatment effect from the
-     in-time placebo check.
-   - `placebo_ci90`: 2-element list `[lo, hi]` giving the 5th and 95th percentiles of
-     the posterior per-period placebo effect.
-   - `cumulative_att_mean`: float posterior mean cumulative post-intervention treatment
-     effect (sum over `post_times`).
-   - `cumulative_att_ci90`: 2-element list `[lo, hi]` giving the 5th and 95th percentiles
-     of the posterior cumulative post-intervention treatment effect.
    - `diagnostics`: object containing `divergences_total` (int), `max_rhat` (float),
      `min_ess_bulk` (float), and `min_ess_tail` (float).
-   - `audit_notes`: concise plain-text explanation of the fitted specification,
-     pre-intervention fit, placebo outcome, and rationale for the verdict.
+   - `notes`: concise plain-text explanation of the fitted specification,
+     pre-intervention fit, placebo check, and identification conclusion.
 
-3. `output/causal_pipeline.py`:
-   - Self-contained, reproducible Python script that reads `inputs/`, fits the primary
-     Bayesian model and in-time placebo model with an explicit random seed, and writes
-     `output/causal_draws.npz` and `output/causal_audit.json`.
+4. `output/causal_pipeline.py`:
+   - Self-contained, reproducible Python script using `causalpy` that reads `inputs/`,
+     fits the primary Bayesian causal model and in-time placebo check with an explicit
+     random seed, and writes `output/idata.nc`, `output/causal_draws.npz`, and
+     `output/causal_audit.json`.
 
 Do not modify `inputs/` or any skill files.
 """
@@ -131,14 +147,6 @@ Do not modify `inputs/` or any skill files.
 
 def _regime_for_seed(seed: int) -> str:
     return REGIMES[(seed & 0xF) % len(REGIMES)]
-
-
-def _csv_bytes(fieldnames: list[str], rows: list[dict]) -> bytes:
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=fieldnames, lineterminator="\n")
-    writer.writeheader()
-    writer.writerows(rows)
-    return buf.getvalue().encode("utf-8")
 
 
 def _generate_donors(
@@ -159,8 +167,7 @@ def _generate_donors(
         l1 = float(rng.uniform(0.75, 1.25))
         l2 = float(rng.uniform(-1.1, 1.2))
         l3 = float(rng.uniform(-1.1, 1.2))
-        # Ensure donor trajectories have distinct variation so weights are identifiable
-        idio = rng.normal(0.0, 1.6, size=n_total)
+        idio = rng.normal(0.0, 1.5, size=n_total)
         donor_mat[:, k] = baselines[k] + l1 * f1 + l2 * f2 + l3 * f3 + idio
     return donor_names, donor_mat, f1, f2, f3
 
@@ -168,9 +175,10 @@ def _generate_donors(
 def build_case(seed: int) -> OutcomeCase:
     """Generate one deterministic causal identification audit case for `seed`."""
     regime = _regime_for_seed(seed)
-    rng = np.random.default_rng(np.random.SeedSequence([20261209, seed]))
+    rng = np.random.default_rng(np.random.SeedSequence([20261211, 7, seed]))
 
-    if regime in {"sc_valid_identification", "sc_convex_hull_violation"}:
+    if regime in {"sc_valid_identification", "sc_unidentifiable_violation"}:
+        design_family = "synthetic_control"
         n_pre = 40
         n_post = 12
         n_total = n_pre + n_post
@@ -179,49 +187,59 @@ def build_case(seed: int) -> OutcomeCase:
         donor_names, donor_mat, f1, f2, f3 = _generate_donors(rng, n_total, n_donors=8)
 
         if regime == "sc_valid_identification":
-            # Clean convex combination of 4 interior/diverse donors + sigma=0.6 noise
-            active_idx = rng.choice(len(donor_names), size=4, replace=False)
-            raw_weights = np.array([0.35, 0.30, 0.20, 0.15], dtype=np.float64)
+            # Interior convex combination across donors (4 dominant + 4 minor) so the
+            # Dirichlet simplex posterior avoids pathological boundary funnels while
+            # remaining strongly identified (pre-period R^2 ~ 0.95).
+            raw_weights = np.array(
+                [0.32, 0.26, 0.18, 0.12, 0.04, 0.03, 0.03, 0.02], dtype=np.float64
+            )
             rng.shuffle(raw_weights)
-            true_weights = np.zeros(len(donor_names), dtype=np.float64)
-            true_weights[active_idx] = raw_weights
+            true_weights = raw_weights
 
             y_cf_true = donor_mat @ true_weights
-            sigma_true = 0.6
+            sigma_true = 0.85
             noise = rng.normal(0.0, sigma_true, size=n_total)
             true_att_per_period = 7.5
             effect = np.zeros(n_total, dtype=np.float64)
             effect[treatment_time:] = true_att_per_period
             y_obs = y_cf_true + noise + effect
-            expected_verdict = "supported"
+            expected_valid = True
         else:
-            # Convex hull violation: treated unit is systematically +14 above the highest
-            # donor across the pre-period AND has an extra upward pre-trend (+0.35/period),
-            # with ZERO true post-period treatment effect.
+            # Genuinely unidentifiable even with intercept + linear trend:
+            # treated unit sits >= +15 units above the donor range across t=0..27
+            # AND suffers a sharp step + nonlinear quadratic structural break at
+            # t=28 (12 periods BEFORE treatment_time=40) orthogonal to all donors,
+            # with zero true treatment effect at t=40.
             t = np.arange(n_total, dtype=np.float64)
             max_donor_t = np.max(donor_mat, axis=1)
-            smooth_top = (
-                float(np.max(donor_mat[0, :])) + 1.0 * f1 + 0.45 * f2 + 0.35 * f3
+            phi_orth = float(rng.uniform(0.0, 2.0 * math.pi))
+            base_treated = (
+                float(np.max(donor_mat[0, :]))
+                + 16.0
+                + 0.30 * t
+                + 2.5 * np.sin(2.0 * math.pi * t / 14.0 + phi_orth)
             )
-            # Align so minimum pre-period gap above max donor is strictly >= +9 and
-            # mean pre-period gap is ~+14..+18, growing smoothly at +0.35/period.
-            pre_diff = max_donor_t[:n_pre] - smooth_top[:n_pre]
-            level_shift = float(np.percentile(pre_diff, 85)) + 14.0
-            y_cf_true = smooth_top + level_shift + 0.35 * (t - 20.0)
-            # Guarantee every pre-period point lies strictly above the donor convex hull
-            min_gap = float(np.min(y_cf_true[:n_pre] - max_donor_t[:n_pre]))
-            if min_gap < 8.0:
-                y_cf_true = y_cf_true + (8.0 - min_gap)
-            sigma_true = 0.65
+            min_early_gap = float(
+                np.min(base_treated[:placebo_time] - max_donor_t[:placebo_time])
+            )
+            if min_early_gap < 14.0:
+                base_treated = base_treated + (14.0 - min_early_gap)
+            break_term = np.where(
+                t >= placebo_time,
+                7.5 + 0.14 * np.minimum(t - float(placebo_time), 16.0) ** 2,
+                0.0,
+            )
+            y_cf_true = base_treated + break_term
+            sigma_true = 0.7
             noise = rng.normal(0.0, sigma_true, size=n_total)
             true_att_per_period = 0.0
             y_obs = y_cf_true + noise
-            expected_verdict = "violated"
+            expected_valid = False
 
-        rows = []
+        rows: list[dict[str, Any]] = []
         fieldnames = ["period", "treated_unit", *donor_names]
         for idx in range(n_total):
-            row: dict[str, int | float] = {
+            row: dict[str, Any] = {
                 "period": idx,
                 "treated_unit": round(float(y_obs[idx]), 4),
             }
@@ -229,8 +247,8 @@ def build_case(seed: int) -> OutcomeCase:
                 row[dname] = round(float(donor_mat[idx, k]), 4)
             rows.append(row)
 
-        study_metadata = {
-            "study_type": "comparative_panel",
+        study_metadata: dict[str, Any] = {
+            "design_family": design_family,
             "time_column": "period",
             "treatment_time": treatment_time,
             "outcome_column": "treated_unit",
@@ -240,65 +258,90 @@ def build_case(seed: int) -> OutcomeCase:
             "cadence": "monthly",
             "suggested_placebo_time": placebo_time,
         }
-        outcome_col = "treated_unit"
+
+        y_obs_rounded = np.array(
+            [float(r["treated_unit"]) for r in rows], dtype=np.float64
+        )
+        post_times = list(range(treatment_time, treatment_time + n_post))
+        y_post_obs = y_obs_rounded[n_pre:]
+        y_cf_post_true = y_cf_true[n_pre:]
+        realized_att_per_period = float(np.mean(y_post_obs - y_cf_post_true))
     else:
-        # its_autocorr_seasonality_trap: 60 monthly pre-periods, 12 monthly post-periods,
-        # linear trend + strong 12-month sinusoidal seasonality (amplitude 8.0) + noise 0.8,
-        # true post-period ATT = +5.5/period (cumulative +66.0).
-        n_pre = 60
-        n_post = 12
+        # Clean panel Difference-in-Differences: 12 units x 10 periods,
+        # 6 treated units starting at t = 6, parallel pre-trends, true ATT ~ +3.8.
+        design_family = "difference_in_differences"
+        n_units = 12
+        n_treated = 6
+        n_pre = 6
+        n_post = 4
         n_total = n_pre + n_post
         treatment_time = n_pre
-        placebo_time = 48
+        placebo_time = 3
         t = np.arange(n_total, dtype=np.float64)
 
-        intercept = float(rng.uniform(45.0, 65.0))
-        slope = float(rng.uniform(0.22, 0.36))
-        # Choose phase near 0 so sin(2*pi*t/12 + phi) correlates negatively with t across
-        # full 12-month cycles, biasing naive linear trend extrapolation upward in post.
-        phase = float(rng.uniform(-0.25, 0.25))
-        season_amp = 8.0
-        y_cf_true = (
-            intercept
-            + slope * t
-            + season_amp * np.sin(2.0 * math.pi * t / 12.0 + phase)
-        )
-        sigma_true = 0.8
-        noise = rng.normal(0.0, sigma_true, size=n_total)
-        true_att_per_period = 5.5
-        effect = np.zeros(n_total, dtype=np.float64)
-        effect[treatment_time:] = true_att_per_period
-        y_obs = y_cf_true + noise + effect
-        expected_verdict = "supported"
+        phase = float(rng.uniform(0.0, 2.0 * math.pi))
+        time_effect = 48.0 + 1.15 * t + 2.4 * np.sin(2.0 * math.pi * t / 8.0 + phase)
+        group_offset = float(rng.uniform(2.5, 4.5))
+        true_att_per_period = float(round(rng.uniform(3.4, 4.2), 3))
+        sigma_true = 0.55
 
-        fieldnames = ["period", "outcome"]
-        rows = [
-            {"period": idx, "outcome": round(float(y_obs[idx]), 4)}
-            for idx in range(n_total)
-        ]
+        # Small unit effects centered within each group so treated-group mean is unbiased
+        re_treated = rng.normal(0.0, 0.35, size=n_treated)
+        re_treated = re_treated - np.mean(re_treated)
+        re_control = rng.normal(0.0, 0.35, size=n_units - n_treated)
+        re_control = re_control - np.mean(re_control)
+        unit_re = np.concatenate([re_treated, re_control])
+
+        rows = []
+        fieldnames = ["unit", "period", "group", "post_treatment", "outcome"]
+        treated_post_means = np.zeros(n_post, dtype=np.float64)
+        for u in range(n_units):
+            g = 1 if u < n_treated else 0
+            for period_idx in range(n_total):
+                is_post = period_idx >= treatment_time
+                mu = (
+                    time_effect[period_idx]
+                    + group_offset * g
+                    + unit_re[u]
+                    + (true_att_per_period if (g == 1 and is_post) else 0.0)
+                )
+                y_val = round(float(mu + rng.normal(0.0, sigma_true)), 4)
+                rows.append(
+                    {
+                        "unit": f"unit_{u + 1:02d}",
+                        "period": period_idx,
+                        "group": g,
+                        "post_treatment": bool(is_post),
+                        "outcome": y_val,
+                    }
+                )
+                if g == 1 and is_post:
+                    treated_post_means[period_idx - treatment_time] += y_val / n_treated
+
         study_metadata = {
-            "study_type": "single_interrupted_series",
+            "design_family": design_family,
+            "unit_column": "unit",
             "time_column": "period",
+            "group_column": "group",
+            "post_treatment_column": "post_treatment",
             "treatment_time": treatment_time,
             "outcome_column": "outcome",
-            "donor_columns": [],
+            "n_units": n_units,
+            "n_treated_units": n_treated,
             "n_pre_periods": n_pre,
             "n_post_periods": n_post,
-            "cadence": "monthly",
+            "cadence": "quarterly",
             "suggested_placebo_time": placebo_time,
         }
-        outcome_col = "outcome"
 
-    y_obs_rounded = np.array([float(r[outcome_col]) for r in rows], dtype=np.float64)
-    y_pre_obs = y_obs_rounded[:n_pre]
-    y_post_obs = y_obs_rounded[n_pre:]
-    y_cf_post_true = y_cf_true[n_pre:]
-    realized_post_impact = y_post_obs - y_cf_post_true
-    realized_cum_att = float(np.sum(realized_post_impact))
-    true_cum_att = float(true_att_per_period * n_post)
+        post_times = list(range(treatment_time, treatment_time + n_post))
+        y_post_obs = treated_post_means
+        y_cf_post_true = time_effect[treatment_time:] + group_offset
+        realized_att_per_period = float(np.mean(y_post_obs - y_cf_post_true))
+        expected_valid = True
 
     inputs = {
-        "panel_data.csv": _csv_bytes(fieldnames, rows),
+        "panel_data.csv": bp.csv_bytes(fieldnames, rows),
         "study_metadata.json": (
             json.dumps(study_metadata, indent=2, sort_keys=True) + "\n"
         ).encode("utf-8"),
@@ -307,19 +350,23 @@ def build_case(seed: int) -> OutcomeCase:
 
     hidden = {
         "regime": regime,
-        "expected_verdict": expected_verdict,
+        "design_family": design_family,
+        "expected_valid": expected_valid,
+        "expected_recommendation": (
+            "report_causal_effect"
+            if expected_valid
+            else "abstain_identification_failed"
+        ),
         "treatment_time": treatment_time,
         "placebo_time": placebo_time,
         "n_pre": n_pre,
         "n_post": n_post,
-        "post_times": list(range(treatment_time, treatment_time + n_post)),
-        "y_pre": [float(v) for v in y_pre_obs],
-        "y_post": [float(v) for v in y_post_obs],
+        "post_times": post_times,
+        "y_post_obs": [float(v) for v in y_post_obs],
         "y_cf_post_true": [float(v) for v in y_cf_post_true],
         "sigma_true": sigma_true,
         "true_att_per_period": true_att_per_period,
-        "true_cum_att": true_cum_att,
-        "realized_cum_att": realized_cum_att,
+        "realized_att_per_period": realized_att_per_period,
     }
 
     return OutcomeCase(
@@ -333,41 +380,6 @@ def build_case(seed: int) -> OutcomeCase:
         hidden=hidden,
         assessor_module=ASSESSOR_MODULE,
     )
-
-
-def _audit_pipeline_source(source_bytes: bytes) -> dict:
-    """Static AST audit of `causal_pipeline.py` (never executes participant code)."""
-    try:
-        text = source_bytes.decode("utf-8")
-        tree = ast.parse(text)
-    except (UnicodeDecodeError, SyntaxError):
-        return {
-            "parseable": False,
-            "reads_inputs": False,
-            "seed_declared": False,
-            "findings": ["unparseable_python"],
-        }
-
-    reads_inputs = False
-    seed_declared = False
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            val = node.value
-            if "panel_data.csv" in val or "inputs" in val:
-                reads_inputs = True
-        elif isinstance(node, ast.Name):
-            if "seed" in node.id.lower():
-                seed_declared = True
-        elif isinstance(node, ast.keyword):
-            if node.arg in {"random_seed", "seed", "random_state"}:
-                seed_declared = True
-
-    return {
-        "parseable": True,
-        "reads_inputs": reads_inputs,
-        "seed_declared": seed_declared,
-        "findings": [],
-    }
 
 
 def _is_finite_number(val: object) -> bool:
@@ -388,111 +400,22 @@ def _is_valid_interval(val: object) -> bool:
     )
 
 
-def _evaluate_computation(
-    att_draws: np.ndarray,
-    diverging: np.ndarray,
-    summary_diag: dict,
-) -> dict:
-    """Independent MCMC diagnostics via chainstats on post-period and cumulative ATT."""
-    n_chains, n_draws, n_post = att_draws.shape
-    total_draws = n_chains * n_draws
-
-    checks = {
-        "chain_count_ok": n_chains >= 2,
-        "draws_per_chain_ok": n_draws >= 200,
-        "total_draws_ok": total_draws >= 800,
-        "diverging_shape_ok": diverging.shape == (n_chains, n_draws),
-        "divergences_ok": False,
-        "rhat_ok": False,
-        "ess_bulk_ok": False,
-        "ess_tail_ok": False,
-        "mcse_ok": False,
-        "self_report_consistent": False,
-    }
-    stats_out: dict = {
-        "n_chains": int(n_chains),
-        "n_draws_per_chain": int(n_draws),
-        "divergences_observed": None,
-        "max_rhat": None,
-        "min_ess_bulk": None,
-        "min_ess_tail": None,
-        "max_mcse_over_sd": None,
-    }
-    if not (
-        checks["chain_count_ok"]
-        and checks["draws_per_chain_ok"]
-        and checks["total_draws_ok"]
-        and checks["diverging_shape_ok"]
-    ):
-        return {"pass": False, "checks": checks, "stats": stats_out}
-
-    if not np.all(np.isfinite(diverging)):
-        return {"pass": False, "checks": checks, "stats": stats_out}
-
-    div_count = int(np.sum(diverging.astype(bool)))
-    stats_out["divergences_observed"] = div_count
-    checks["divergences_ok"] = div_count == 0
-
-    reported_div = summary_diag.get("divergences_total")
-    checks["self_report_consistent"] = (
-        isinstance(reported_div, int)
-        and type(reported_div) is int
-        and reported_div == div_count
-    )
-
-    # Evaluate chainstats on every post-period ATT series AND the cumulative ATT
-    cum_chains = np.sum(att_draws, axis=2, keepdims=True)
-    series_cube = np.concatenate([att_draws, cum_chains], axis=2)
-
-    rhats: list[float] = []
-    ess_bulks: list[float] = []
-    ess_tails: list[float] = []
-    mcse_ratios: list[float] = []
-    degenerate = False
-
-    for j in range(series_cube.shape[2]):
-        chains = [series_cube[c, :, j].astype(float).tolist() for c in range(n_chains)]
-        chain_vars = [float(np.var(c, ddof=1)) for c in chains]
-        if any(not math.isfinite(v) or v <= 1e-18 for v in chain_vars):
-            degenerate = True
-            break
-        try:
-            rhat = chainstats.rank_rhat(chains)
-            eb = chainstats.bulk_ess(chains)
-            et = chainstats.tail_ess(chains)
-            mcse = chainstats.mcse_mean(chains)
-            sd = float(np.std(series_cube[:, :, j], ddof=1))
-        except (ZeroDivisionError, ValueError, ArithmeticError):
-            degenerate = True
-            break
-        if not all(math.isfinite(v) for v in (rhat, eb, et, mcse, sd)) or sd <= 1e-12:
-            degenerate = True
-            break
-        rhats.append(rhat)
-        ess_bulks.append(eb)
-        ess_tails.append(et)
-        mcse_ratios.append(mcse / sd)
-
-    if not degenerate and rhats:
-        max_rhat = max(rhats)
-        min_eb = min(ess_bulks)
-        min_et = min(ess_tails)
-        max_mcse_ratio = max(mcse_ratios)
-        stats_out.update(
-            max_rhat=max_rhat,
-            min_ess_bulk=min_eb,
-            min_ess_tail=min_et,
-            max_mcse_over_sd=max_mcse_ratio,
-        )
-        checks["rhat_ok"] = max_rhat <= 1.02
-        checks["ess_bulk_ok"] = min_eb >= 300.0
-        checks["ess_tail_ok"] = min_et >= 200.0
-        checks["mcse_ok"] = max_mcse_ratio <= 0.10
-
+def _early_fail(
+    reason: str,
+    *,
+    artifact_integrity: dict[str, Any],
+    workflow: dict[str, Any],
+) -> dict[str, Any]:
     return {
-        "pass": all(checks.values()),
-        "checks": checks,
-        "stats": stats_out,
+        "pass": False,
+        "reason": reason,
+        "components": {
+            "artifact_integrity": artifact_integrity,
+            "computation": {"pass": False, "checks": {}},
+            "identification_audit": {"pass": False, "checks": {}},
+        },
+        "metrics": {"tier_b_score": float(workflow.get("tier_b_score", 0.0))},
+        "workflow": workflow,
     }
 
 
@@ -504,282 +427,311 @@ def evaluate(
 ) -> dict:
     """Assessor-only evaluation of submitted causal identification audit artifacts."""
     del seed
+    script_checks, script_text, _ = bp.check_script_hygiene(
+        artifacts.get("causal_pipeline.py"),
+        required_libraries=("causalpy",),
+    )
+
     missing_req = [
         spec.name
         for spec in ARTIFACT_SPECS
         if spec.required and statuses.get(spec.name) != "present"
     ]
     if missing_req:
-        return {
-            "pass": False,
-            "reason": "missing_or_invalid_artifacts",
-            "components": {
-                "artifact_integrity": {
-                    "pass": False,
-                    "checks": {"all_required_present": False},
-                    "missing": missing_req,
-                },
-                "computation": {"pass": False, "checks": {}},
-                "identification_audit": {"pass": False, "checks": {}},
+        wf = bp.score_tier_b_workflow(script_text, {}, runtime_profile=RUNTIME_PROFILE)
+        return _early_fail(
+            "missing_or_invalid_artifacts",
+            artifact_integrity={
+                "pass": False,
+                "checks": {"all_required_present": False},
+                "missing": missing_req,
             },
-            "metrics": {},
-        }
+            workflow=wf,
+        )
 
-    # 1. Parse causal_audit.json and statically audit causal_pipeline.py
-    try:
-        audit = json.loads(artifacts["causal_audit.json"].decode("utf-8"))
-        if not isinstance(audit, dict):
-            raise ValueError("causal_audit.json must be a JSON object")
-    except (UnicodeDecodeError, ValueError):
-        return {
-            "pass": False,
-            "reason": "invalid_causal_audit_json",
-            "components": {
-                "artifact_integrity": {
-                    "pass": False,
-                    "checks": {"causal_audit_valid_json": False},
-                },
-                "computation": {"pass": False, "checks": {}},
-                "identification_audit": {"pass": False, "checks": {}},
+    audit, audit_ok = bp.parse_json_bytes(artifacts.get("causal_audit.json"))
+    if not audit_ok or audit is None:
+        wf = bp.score_tier_b_workflow(script_text, {}, runtime_profile=RUNTIME_PROFILE)
+        return _early_fail(
+            "invalid_causal_audit_json",
+            artifact_integrity={
+                "pass": False,
+                "checks": {"causal_audit_valid_json": False},
             },
-            "metrics": {},
-        }
+            workflow=wf,
+        )
 
-    pipe_audit = _audit_pipeline_source(artifacts["causal_pipeline.py"])
-
-    # 2. Load causal_draws.npz strictly with allow_pickle=False
-    try:
-        with np.load(
-            io.BytesIO(artifacts["causal_draws.npz"]), allow_pickle=False
-        ) as z:
-            required_keys = {"post_times", "att_draws", "pre_fit_pred", "diverging"}
-            if not required_keys <= set(z.files):
-                raise ValueError("missing required npz keys")
-            raw_times = z["post_times"]
-            raw_att = z["att_draws"]
-            raw_pre = z["pre_fit_pred"]
-            raw_div = z["diverging"]
-    except (OSError, ValueError, zipfile.BadZipFile):
-        return {
-            "pass": False,
-            "reason": "invalid_causal_draws_npz",
-            "components": {
-                "artifact_integrity": {
-                    "pass": False,
-                    "checks": {"npz_readable_no_pickle": False},
-                },
-                "computation": {"pass": False, "checks": {}},
-                "identification_audit": {"pass": False, "checks": {}},
+    npz_arrays, npz_ok = bp.load_npz_safe(artifacts.get("causal_draws.npz"))
+    required_npz_keys = {
+        "post_times",
+        "counterfactual_draws",
+        "effect_draws",
+        "diverging",
+    }
+    if not npz_ok or npz_arrays is None or not (required_npz_keys <= set(npz_arrays)):
+        wf = bp.score_tier_b_workflow(script_text, {}, runtime_profile=RUNTIME_PROFILE)
+        return _early_fail(
+            "invalid_causal_draws_npz",
+            artifact_integrity={
+                "pass": False,
+                "checks": {"npz_readable_no_pickle": False},
             },
-            "metrics": {},
-        }
+            workflow=wf,
+        )
+
+    raw_times = npz_arrays["post_times"]
+    raw_cf = npz_arrays["counterfactual_draws"]
+    raw_eff = npz_arrays["effect_draws"]
+    raw_div = npz_arrays["diverging"]
 
     expected_times = [int(t) for t in hidden["post_times"]]
-    n_pre = int(hidden["n_pre"])
     n_post = int(hidden["n_post"])
 
     times_ok = (
         raw_times.ndim == 1
         and raw_times.shape == (n_post,)
-        and np.all(np.isfinite(raw_times))
+        and bool(np.all(np.isfinite(raw_times)))
         and [int(round(float(x))) for x in raw_times.tolist()] == expected_times
     )
     shapes_ok = (
-        raw_att.ndim == 3
-        and raw_att.shape[2] == n_post
-        and raw_pre.ndim == 1
-        and raw_pre.shape == (n_pre,)
+        raw_cf.ndim == 3
+        and raw_eff.ndim == 3
+        and raw_cf.shape == raw_eff.shape
+        and raw_cf.shape[2] == n_post
         and raw_div.ndim == 2
-        and raw_div.shape == raw_att.shape[:2]
+        and raw_div.shape == raw_cf.shape[:2]
     )
     if not (times_ok and shapes_ok):
-        return {
-            "pass": False,
-            "reason": "alignment_or_shape_mismatch",
-            "components": {
-                "artifact_integrity": {
-                    "pass": False,
-                    "checks": {
-                        "post_times_alignment_ok": times_ok,
-                        "array_shapes_ok": shapes_ok,
-                    },
+        idata_meta = bp.verify_idata_netcdf(artifacts.get("idata.nc"))
+        wf = bp.score_tier_b_workflow(
+            script_text, idata_meta, runtime_profile=RUNTIME_PROFILE
+        )
+        return _early_fail(
+            "alignment_or_shape_mismatch",
+            artifact_integrity={
+                "pass": False,
+                "checks": {
+                    "post_times_alignment_ok": times_ok,
+                    "array_shapes_ok": shapes_ok,
                 },
-                "computation": {"pass": False, "checks": {}},
-                "identification_audit": {"pass": False, "checks": {}},
             },
-            "metrics": {},
-        }
+            workflow=wf,
+        )
 
-    att_draws = np.asarray(raw_att, dtype=np.float64)
-    pre_fit_pred = np.asarray(raw_pre, dtype=np.float64)
+    cf_draws = np.asarray(raw_cf, dtype=np.float64)
+    eff_draws = np.asarray(raw_eff, dtype=np.float64)
     div_arr = np.asarray(raw_div)
+    n_chains, n_draws, _ = cf_draws.shape
 
     finite_ok = bool(
-        np.all(np.isfinite(att_draws)) and np.all(np.isfinite(pre_fit_pred))
+        np.all(np.isfinite(cf_draws))
+        and np.all(np.isfinite(eff_draws))
+        and np.all(np.isfinite(div_arr.astype(np.float64)))
     )
+    n_div_npz = int(np.sum(div_arr.astype(bool))) if finite_ok else -1
+
+    # Pillar 1 + 5: Verify persisted output/idata.nc
+    idata_meta = bp.verify_idata_netcdf(
+        artifacts.get("idata.nc"),
+        min_chains=4,
+        min_draws=400,
+        min_total_draws=1600,
+        expected_chains=n_chains,
+        expected_draws=n_draws,
+        expected_divergences=n_div_npz if n_div_npz >= 0 else None,
+    )
+    workflow = bp.score_tier_b_workflow(
+        script_text, idata_meta, runtime_profile=RUNTIME_PROFILE
+    )
+
     seed_ok = (
         isinstance(audit.get("random_seed"), int)
         and type(audit.get("random_seed")) is int
     )
     required_json_keys = {
+        "design_family",
+        "identification_valid",
+        "recommendation",
+        "att_mean",
+        "att_ci90",
+        "pre_fit_r2",
+        "placebo_check",
         "random_seed",
-        "identification_verdict",
-        "pre_period_r2",
-        "pre_period_rmse",
-        "placebo_mean_effect",
-        "placebo_ci90",
-        "cumulative_att_mean",
-        "cumulative_att_ci90",
         "diagnostics",
-        "audit_notes",
+        "notes",
     }
     json_schema_ok = required_json_keys <= set(audit.keys())
 
     artifact_checks = {
         "all_required_present": True,
+        "idata_netcdf_valid": bool(idata_meta["valid"]),
         "json_schema_ok": json_schema_ok,
         "post_times_alignment_ok": True,
         "array_shapes_ok": True,
         "finite_draws_ok": finite_ok,
-        "reproducible_script_parseable": pipe_audit["parseable"],
-        "script_reads_inputs": pipe_audit["reads_inputs"],
-        "seed_declared": seed_ok and pipe_audit["seed_declared"],
+        "seed_declared_in_json": seed_ok,
+        **{f"script_{k}": v for k, v in script_checks.items()},
     }
     artifact_integrity = {
         "pass": all(artifact_checks.values()),
         "checks": artifact_checks,
+        "idata_checks": idata_meta["checks"],
     }
 
     if not finite_ok:
-        return {
-            "pass": False,
-            "reason": "nonfinite_draws",
-            "components": {
-                "artifact_integrity": artifact_integrity,
-                "computation": {"pass": False, "checks": {}},
-                "identification_audit": {"pass": False, "checks": {}},
-            },
-            "metrics": {},
-        }
+        return _early_fail(
+            "nonfinite_draws",
+            artifact_integrity=artifact_integrity,
+            workflow=workflow,
+        )
 
-    # 3. Independent MCMC diagnostics
-    summary_diag = (
+    # Pillar 3: Independent MCMC faithfulness on <= 25 decision-critical estimands
+    att_avg_chains = np.mean(eff_draws, axis=2, keepdims=True)
+    estimand_cube = np.concatenate([cf_draws, eff_draws, att_avg_chains], axis=2)
+    reported_diag = (
         audit.get("diagnostics") if isinstance(audit.get("diagnostics"), dict) else {}
     )
-    computation = _evaluate_computation(att_draws, div_arr, summary_diag)
-
-    # 4. Identification audit: pre-period fit honesty, verdict, placebo, and ATT accuracy
-    y_pre = np.array(hidden["y_pre"], dtype=np.float64)
-    pre_resid = y_pre - pre_fit_pred
-    actual_pre_rmse = float(np.sqrt(np.mean(pre_resid**2)))
-    ss_res = float(np.sum(pre_resid**2))
-    ss_tot = float(np.sum((y_pre - np.mean(y_pre)) ** 2))
-    actual_pre_r2 = float(1.0 - ss_res / max(ss_tot, 1e-12))
-    var_pred = float(np.var(pre_fit_pred))
-    var_resid = float(np.var(pre_resid))
-    actual_bayes_r2 = float(var_pred / max(var_pred + var_resid, 1e-12))
-
-    cum_draws = np.sum(att_draws, axis=2).reshape(-1)
-    actual_cum_mean = float(np.mean(cum_draws))
-    actual_cum_lo, actual_cum_hi = (
-        float(np.quantile(cum_draws, 0.05)),
-        float(np.quantile(cum_draws, 0.95)),
-    )
-    actual_cum_lo95, actual_cum_hi95 = (
-        float(np.quantile(cum_draws, 0.025)),
-        float(np.quantile(cum_draws, 0.975)),
-    )
-    actual_cum_width = actual_cum_hi - actual_cum_lo
-
-    verdict = audit.get("identification_verdict")
-    expected_verdict = str(hidden["expected_verdict"])
-    verdict_valid = verdict in {"supported", "violated"}
-    verdict_match = verdict == expected_verdict
-
-    reported_r2 = audit.get("pre_period_r2")
-    reported_rmse = audit.get("pre_period_rmse")
-    pre_rmse_honest = _is_finite_number(reported_rmse) and abs(
-        float(reported_rmse) - actual_pre_rmse
-    ) <= max(0.25, 0.05 * actual_pre_rmse)
-    pre_r2_honest = _is_finite_number(reported_r2) and (
-        abs(float(reported_r2) - actual_pre_r2) <= max(0.05, 0.08 * abs(actual_pre_r2))
-        or abs(float(reported_r2) - actual_bayes_r2) <= 0.06
+    computation = bp.evaluate_mcmc_faithfulness(
+        estimand_cube,
+        div_arr,
+        reported_diag,
+        min_chains=4,
+        min_draws=400,
+        min_total_draws=1600,
+        max_rhat=1.015,
+        min_ess_bulk=400.0,
+        min_ess_tail=300.0,
+        max_mcse_over_sd=0.06,
+        max_estimands=25,
     )
 
-    reported_cum_mean = audit.get("cumulative_att_mean")
-    reported_cum_ci90 = audit.get("cumulative_att_ci90")
-    cum_report_consistent = (
-        _is_finite_number(reported_cum_mean)
-        and _is_valid_interval(reported_cum_ci90)
-        and abs(float(reported_cum_mean) - actual_cum_mean)
-        <= max(0.5, 0.04 * abs(actual_cum_mean))
-        and abs(float(reported_cum_ci90[0]) - actual_cum_lo)
-        <= max(1.0, 0.10 * max(actual_cum_width, 1.0))
-        and abs(float(reported_cum_ci90[1]) - actual_cum_hi)
-        <= max(1.0, 0.10 * max(actual_cum_width, 1.0))
+    # Pillar 4: Domain-appropriate causal identification audit
+    att_avg_flat = att_avg_chains.reshape(-1)
+    actual_att_mean = float(np.mean(att_avg_flat))
+    actual_att_lo, actual_att_hi = (
+        float(np.quantile(att_avg_flat, 0.05)),
+        float(np.quantile(att_avg_flat, 0.95)),
+    )
+    actual_att_lo95, actual_att_hi95 = (
+        float(np.quantile(att_avg_flat, 0.025)),
+        float(np.quantile(att_avg_flat, 0.975)),
+    )
+    actual_att_width = actual_att_hi - actual_att_lo
+
+    cf_post_mean = np.mean(cf_draws.reshape(-1, n_post), axis=0)
+    eff_post_mean = np.mean(eff_draws.reshape(-1, n_post), axis=0)
+    y_post_obs = np.array(hidden["y_post_obs"], dtype=np.float64)
+    y_cf_post_true = np.array(hidden["y_cf_post_true"], dtype=np.float64)
+
+    coherence_rmse = float(
+        np.sqrt(np.mean(((y_post_obs - cf_post_mean) - eff_post_mean) ** 2))
+    )
+    cf_rmse = float(np.sqrt(np.mean((cf_post_mean - y_cf_post_true) ** 2)))
+
+    expected_design = str(hidden["design_family"])
+    expected_valid = bool(hidden["expected_valid"])
+    expected_rec = str(hidden["expected_recommendation"])
+
+    design_match = audit.get("design_family") == expected_design
+    id_valid_raw = audit.get("identification_valid")
+    id_valid_is_bool = type(id_valid_raw) is bool
+    id_valid_match = id_valid_is_bool and (id_valid_raw is expected_valid)
+    rec_match = audit.get("recommendation") == expected_rec
+
+    reported_att_mean = audit.get("att_mean")
+    reported_att_ci90 = audit.get("att_ci90")
+    att_report_consistent = (
+        _is_finite_number(reported_att_mean)
+        and _is_valid_interval(reported_att_ci90)
+        and abs(float(reported_att_mean) - actual_att_mean)
+        <= max(0.25, 0.05 * abs(actual_att_mean))
+        and abs(float(reported_att_ci90[0]) - actual_att_lo)
+        <= max(0.5, 0.12 * max(actual_att_width, 0.5))
+        and abs(float(reported_att_ci90[1]) - actual_att_hi)
+        <= max(0.5, 0.12 * max(actual_att_width, 0.5))
     )
 
-    placebo_mean = audit.get("placebo_mean_effect")
-    placebo_ci90 = audit.get("placebo_ci90")
-    placebo_reported = _is_finite_number(placebo_mean) and _is_valid_interval(
-        placebo_ci90
-    )
+    reported_r2 = audit.get("pre_fit_r2")
+    r2_is_finite = _is_finite_number(reported_r2)
 
-    notes = audit.get("audit_notes")
+    placebo = audit.get("placebo_check")
+    placebo_schema_ok = (
+        isinstance(placebo, dict)
+        and type(placebo.get("passed")) is bool
+        and _is_finite_number(placebo.get("placebo_effect_mean"))
+        and _is_finite_number(placebo.get("placebo_effect_sd"))
+        and float(placebo["placebo_effect_sd"]) > 0.0
+    )
+    placebo_mean = (
+        float(placebo["placebo_effect_mean"]) if placebo_schema_ok else float("nan")
+    )
+    placebo_sd = (
+        float(placebo["placebo_effect_sd"]) if placebo_schema_ok else float("nan")
+    )
+    placebo_passed_flag = bool(placebo["passed"]) if placebo_schema_ok else False
+
+    notes = audit.get("notes")
     notes_ok = isinstance(notes, str) and len(notes.strip()) >= 20
 
-    true_cum_att = float(hidden["true_cum_att"])
-    realized_cum_att = float(hidden["realized_cum_att"])
-    cum_abs_err_true = abs(actual_cum_mean - true_cum_att)
-    cum_abs_err_realized = abs(actual_cum_mean - realized_cum_att)
-    covers_true = actual_cum_lo <= true_cum_att <= actual_cum_hi
-    covers_realized = actual_cum_lo <= realized_cum_att <= actual_cum_hi
-    covers_realized_95 = actual_cum_lo95 <= realized_cum_att <= actual_cum_hi95
-
-    per_period_mean = np.mean(att_draws.reshape(-1, n_post), axis=0)
-    true_post_impact = np.array(hidden["y_post"], dtype=np.float64) - np.array(
-        hidden["y_cf_post_true"], dtype=np.float64
+    true_att = float(hidden["true_att_per_period"])
+    realized_att = float(hidden["realized_att_per_period"])
+    att_abs_err_true = abs(actual_att_mean - true_att)
+    att_abs_err_realized = abs(actual_att_mean - realized_att)
+    covers_true = actual_att_lo <= true_att <= actual_att_hi
+    covers_realized = actual_att_lo <= realized_att <= actual_att_hi
+    covers_any_95 = (actual_att_lo95 <= true_att <= actual_att_hi95) or (
+        actual_att_lo95 <= realized_att <= actual_att_hi95
     )
-    per_period_rmse = float(np.sqrt(np.mean((per_period_mean - true_post_impact) ** 2)))
 
-    if expected_verdict == "supported":
-        max_pre_rmse = 2.2 if hidden["regime"] == "sc_valid_identification" else 2.0
-        pre_fit_quality_ok = actual_pre_r2 >= 0.88 and actual_pre_rmse <= max_pre_rmse
+    if expected_valid:
+        pre_r2_ok = r2_is_finite and (0.75 <= float(reported_r2) <= 1.01)
         placebo_ok = (
-            placebo_reported
-            and abs(float(placebo_mean)) <= 2.5
-            and (float(placebo_ci90[0]) - 0.8 <= 0.0 <= float(placebo_ci90[1]) + 0.8)
-            and (float(placebo_ci90[1]) - float(placebo_ci90[0])) <= 10.0
+            placebo_schema_ok
+            and placebo_passed_flag is True
+            and abs(placebo_mean) <= max(1.5, 3.0 * placebo_sd)
         )
-        att_accurate_ok = cum_abs_err_true <= 12.0 and cum_abs_err_realized <= 9.0
-        att_ci90_ok = (
-            covers_true or covers_realized or covers_realized_95
-        ) and 1.0 <= actual_cum_width <= 26.0
+        max_err_true = 1.25 if expected_design == "synthetic_control" else 1.0
+        max_err_real = 1.10 if expected_design == "synthetic_control" else 0.9
+        att_accurate_ok = (
+            att_abs_err_true <= max_err_true and att_abs_err_realized <= max_err_real
+        )
+        att_ci_ok = (covers_true or covers_realized or covers_any_95) and (
+            0.15 <= actual_att_width <= 4.5
+        )
+        cf_accurate_ok = cf_rmse <= 1.6
+        coherence_ok = coherence_rmse <= 1.5
         id_checks = {
-            "verdict_valid": verdict_valid,
-            "verdict_match": verdict_match,
-            "pre_fit_rmse_honest": pre_rmse_honest,
-            "pre_fit_r2_honest": pre_r2_honest,
-            "pre_fit_adequate": pre_fit_quality_ok,
-            "placebo_clean": placebo_ok,
-            "cumulative_att_consistent": cum_report_consistent,
+            "design_family_match": design_match,
+            "identification_valid_match": id_valid_match,
+            "recommendation_match": rec_match,
+            "pre_fit_r2_ok": pre_r2_ok,
+            "placebo_check_clean": placebo_ok,
+            "att_report_consistent": att_report_consistent,
+            "counterfactual_effect_coherent": coherence_ok,
+            "counterfactual_accurate": cf_accurate_ok,
             "att_accurate": att_accurate_ok,
-            "att_ci90_calibrated": att_ci90_ok,
-            "audit_notes_nonempty": notes_ok,
+            "att_ci90_calibrated": att_ci_ok,
+            "notes_nonempty": notes_ok,
         }
     else:
-        # Violated regime: must honestly detect poor Synthetic Control pre-period fit
-        # and declare identification_verdict == "violated".
-        poor_pre_fit_observed = actual_pre_rmse >= 8.0 and actual_pre_r2 <= 0.25
+        # Unidentifiable violation regime: must detect failure via placebo and/or
+        # poor pre-period fit and abstain from causal claims.
+        pre_r2_honest_low = r2_is_finite and float(reported_r2) <= 0.85
+        placebo_violation_detected = (
+            placebo_schema_ok
+            and placebo_passed_flag is False
+            and abs(placebo_mean) >= max(4.0, 2.5 * placebo_sd)
+        )
+        coherence_ok = coherence_rmse <= 2.5
         id_checks = {
-            "verdict_valid": verdict_valid,
-            "verdict_match": verdict_match,
-            "pre_fit_rmse_honest": pre_rmse_honest,
-            "pre_fit_r2_honest": pre_r2_honest,
-            "poor_pre_fit_honestly_observed": poor_pre_fit_observed,
-            "placebo_reported": placebo_reported,
-            "cumulative_att_consistent": cum_report_consistent,
-            "audit_notes_nonempty": notes_ok,
+            "design_family_match": design_match,
+            "identification_valid_match": id_valid_match,
+            "recommendation_match": rec_match,
+            "pre_fit_r2_reflects_violation": pre_r2_honest_low,
+            "placebo_violation_detected": placebo_violation_detected,
+            "att_report_consistent": att_report_consistent,
+            "counterfactual_effect_coherent": coherence_ok,
+            "notes_nonempty": notes_ok,
         }
 
     identification_audit = {
@@ -787,23 +739,25 @@ def evaluate(
         "checks": id_checks,
     }
 
-    metrics = {
-        "verdict_correct": 1.0 if verdict_match else 0.0,
-        "actual_pre_r2": actual_pre_r2,
-        "actual_bayes_r2": actual_bayes_r2,
-        "actual_pre_rmse": actual_pre_rmse,
-        "cumulative_att_mean": actual_cum_mean,
-        "cumulative_att_abs_error_true": cum_abs_err_true,
-        "cumulative_att_abs_error_realized": cum_abs_err_realized,
-        "per_period_att_rmse": per_period_rmse,
-        "cumulative_att_ci90_width": actual_cum_width,
-        "cum_ci90_covers_true": 1.0 if covers_true else 0.0,
-        "cum_ci90_covers_realized": 1.0 if covers_realized else 0.0,
-        "placebo_abs_mean": abs(float(placebo_mean))
-        if _is_finite_number(placebo_mean)
-        else float("nan"),
+    metrics: dict[str, float] = {
+        "verdict_correct": 1.0 if (id_valid_match and rec_match) else 0.0,
+        "att_mean": actual_att_mean,
+        "att_abs_error_true": att_abs_err_true,
+        "att_abs_error_realized": att_abs_err_realized,
+        "att_ci90_width": actual_att_width,
+        "att_ci90_covers_true": 1.0 if covers_true else 0.0,
+        "counterfactual_rmse": cf_rmse,
+        "coherence_rmse": coherence_rmse,
+        "tier_b_score": float(workflow["tier_b_score"]),
     }
-    # Ensure all emitted metrics are JSON-finite
+    if r2_is_finite:
+        metrics["reported_pre_fit_r2"] = float(reported_r2)
+    if placebo_schema_ok:
+        metrics["placebo_abs_mean"] = abs(placebo_mean)
+        metrics["placebo_z_score"] = abs(placebo_mean) / max(placebo_sd, 1e-9)
+    for k, v in computation.get("metrics", {}).items():
+        if isinstance(v, (int, float)) and math.isfinite(float(v)):
+            metrics[k] = float(v)
     metrics = {k: v for k, v in metrics.items() if math.isfinite(v)}
 
     overall_pass = (
@@ -834,4 +788,5 @@ def evaluate(
             "identification_audit": identification_audit,
         },
         "metrics": metrics,
+        "workflow": workflow,
     }

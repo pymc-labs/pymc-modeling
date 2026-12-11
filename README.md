@@ -132,12 +132,40 @@ Dimension names do not join or reorder coordinate values.
 
 See the [checked stack and dependency bounds](plugins/pymc-core/skills/pymc-extras/references/pymc-extras.md#resolve-compatibility-before-choosing-an-api) for the core/extras environment and [PyMC-Marketing autologging](plugins/pymc-mlops/skills/pymc-mlflow/references/marketing.md) for the MLflow/Marketing stack.
 
-## Maintainer Checks
+## Benchmarking
 
-The [skill benchmark](benchmark/README.md) compares modeling outcomes with no
-skills, a previous skill release, and a candidate release on matched workflows.
-Its offline task checks are separate from plugin packaging tests and from live
-agent results.
+This repository includes an isolated outcome benchmark (`benchmark/`) that measures whether skill revisions improve real Bayesian modeling quality rather than keyword recall. On each seeded task, three fresh agents run under identical model, reasoning effort, tool policy, locked runtime environment, and wall-clock deadline:
+
+- **`control`**: no PyMC Labs skills.
+- **`previous`**: the prior committed skill release.
+- **`candidate`**: the new committed skill release.
+
+Each slot runs in a kernel-enforced sandbox (`inputs/` and staged skills read-only, writable `output/`), and submissions are graded in an isolated assessor subprocess (`python -I`) that never executes participant code on the host. Task prompts enforce **clean controls**: they state only the scientific or engineering goal, neutral input schema, and required output format without pitfall warnings, API workarounds, or diagnostic checklists.
+
+### Five-Pillar Best-Practices Strategy
+
+A passing grade requires both scientific accuracy and general Bayesian modeling best practices, evaluated in a non-dogmatic way that accepts multiple valid parameterizations and implementations:
+
+1. **Genuine probabilistic inference in the target stack**: Verified directly from a persisted `idata.nc` (`posterior` and `sample_stats` consistent with submitted predictions), preventing closed-form or ad-hoc shortcuts while allowing multiple valid model specifications and installed samplers.
+2. **Natural-scale prior predictive discipline**: On greenfield modeling tasks, priors are verified via prior predictive simulation from the fitted model so implied pre-data predictions stay plausible in domain units (exempting targeted starter-script or custom-Op debugging tasks).
+3. **Computational faithfulness on decision-critical estimands**: Independent MCMC checks on target estimands verify zero divergences, rank-normalized R-hat, bulk and tail effective sample size (ESS), and Monte Carlo standard error (MCSE/SD), without penalizing honest full-model diagnostic audits.
+4. **Model criticism and leakage-free validation**: Posterior predictive checks target the domain failure mode (tails, zero mass, autocorrelation, group dispersion, or counterfactual support), validation respects temporal and group boundaries without future leakage, and PSIS-LOO/Pareto-k checks are scoped strictly to exchangeable or grouped-CV problems.
+5. **Reproducibility and modern stack hygiene**: Explicit random seeds, self-contained runnable scripts, and valid NetCDF/`DataTree` persistence on PyMC 6+ / ArviZ 1.x environments (version-gated for older upstream pins such as CausalPy's PyMC 5.x runtime).
+
+### Two-Tier Scoring (Resolving Clean Controls vs. Workflow Discipline)
+
+To enforce best practices without handing `control` a step-by-step checklist in `TASK.md`:
+
+- **Tier A (Hard pass/fail criteria)**: Scientific and decision accuracy on unforgiving held-out problems, independent MCMC convergence verified on `idata.nc`, and compliance with uniform, domain-framed modeling standards.
+- **Tier B (Unprompted workflow-quality scorecard)**: Non-leaking telemetry measured from `idata.nc` and submitted code (unprompted prior predictive checks, posterior predictive criticism, sensitivity audits, `DataTree` syntax, `pymc.dims` and `nutpie` adoption), reported alongside Tier A pass rates and paired continuous contrasts (CRPS, log score, calibration, causal error, and decision regret).
+
+See [benchmark/README.md](benchmark/README.md) for the full task catalog, offline qualification scripts, and live campaign commands. Run local benchmark unit tests (no live agents or tokens) with:
+
+```bash
+pixi run --locked -e extras python -m pytest -q tests/test_benchmark_*.py
+```
+
+## Maintainer Checks
 
 Shared hook code lives in `shared/pymc_hooks/` and is vendored into each hook-enabled plugin (`plugins/pymc-core/hooks/scripts/` and `plugins/pymc-marketing/hooks/scripts/`) so every plugin directory remains self-contained when copied into plugin caches.
 

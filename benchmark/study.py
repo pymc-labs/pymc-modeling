@@ -663,6 +663,7 @@ def finish(
                 "artifacts": {},
                 "components": {},
                 "metrics": {},
+                "workflow": {},
             }
         elif seconds > manifest["deadline_seconds"] or status == "timeout":
             result = {
@@ -676,6 +677,7 @@ def finish(
                 "artifacts": {},
                 "components": {},
                 "metrics": {},
+                "workflow": {},
             }
         elif status == "submitted":
             evaluated = outcomes.assess(
@@ -703,6 +705,7 @@ def finish(
                 "artifacts": {},
                 "components": {},
                 "metrics": {},
+                "workflow": {},
             }
         with slot_transition(run, slot_id):
             started = (run / f"{slot_id}.start.json").exists()
@@ -876,13 +879,14 @@ def report(run):
             },
             "slot_status_counts": dict(statuses),
             "interpretation": (
-                "Whole-release native skill exposure evaluated on open-ended modeling "
-                "outcomes across matched multi-regime cases. Negative within-case "
-                "differences favor the first arm for CRPS and Brier score; positive "
-                "differences favor the first arm for log score and CRPS skill score. "
-                "Component checks (predictive, computation, artifact integrity, leakage) "
-                "are reported separately so clean sampling is never conflated with "
-                "predictive adequacy."
+                "Whole-release native skill exposure evaluated on open-ended expert modeling "
+                "outcomes across matched multi-regime cases (two-tier five-pillar rubric). "
+                "Tier A gates hard pass/fail on scientific outcomes, genuine persisted idata.nc "
+                "MCMC inference, independent computational faithfulness on <= 25 decision-critical "
+                "estimands, leakage-free validation, and reproducibility. Tier B reports unprompted "
+                "workflow-quality telemetry (workflow_by_arm and tier_b_score) without gating pass/fail. "
+                "Negative within-case differences favor the first arm for CRPS and Brier score; positive "
+                "differences favor the first arm for log score, CRPS skill score, and tier_b_score."
             ),
         }
 
