@@ -16,7 +16,7 @@ print(inspect.signature(cp.SyntheticControl.__init__))
 ### Synthetic Control (`cp.SyntheticControl`)
 - Uses `cp.pymc_models.WeightedSumFitter` (Dirichlet weights on donors summing to 1, non-negative, no intercept by default) to prevent wild extrapolation.
 - **Donor pool hygiene:** Exclude units that received the treatment, experienced major idiosyncratic shocks, or suffered spillover/cannibalization from the treated unit.
-- **Pre-period fit check:** Inspect `result.plot()` and pre-intervention `R^2`. If the treated unit lies outside the convex hull of donors, simplex weights cannot match its level—check whether de-meaning or DiD is more appropriate.
+- **Pre-period fit & convex-hull audit:** Inspect `result.plot()` and pre-intervention `R^2` on the standard no-intercept simplex Synthetic Control fit first. Do **not** add an intercept or differential linear trend to Synthetic Control when auditing convex-hull support: adding an intercept or trend masks genuine level and trend violations and fabricates an artificially high pre-period `R^2`. If the treated unit lies outside the donor convex hull or fails pre-period fit under simplex weights, declare Synthetic Control identification violated rather than hiding the misfit behind an intercept or trend.
 - **Weight concentration & leave-one-out:** Inspect posterior donor weights (`beta`); re-fit dropping the highest-weight donor to verify conclusions do not rest on a single control unit.
 
 ### Difference-in-Differences (`cp.DifferenceInDifferences`)
