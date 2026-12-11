@@ -1,4 +1,4 @@
-"""Private isolated assessor worker for Protocol 5 (outcomes-v1).
+"""Private isolated assessor worker for Protocol 5 (outcomes-v2).
 
 Invoked with `python -I` in an empty temporary directory. Never imports or
 executes participant code; receives declared artifact bytes over stdin and
@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 def _install_guards() -> None:
-    resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
+    resource.setrlimit(resource.RLIMIT_AS, (8 << 30, 8 << 30))
     resource.setrlimit(resource.RLIMIT_CPU, (110, 110))
 
     blocked = {

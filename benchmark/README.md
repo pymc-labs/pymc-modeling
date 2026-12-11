@@ -76,23 +76,34 @@ environments change, run a new matched comparison.
 reservation. Exporting and offline grading do not prove live exposure or
 authorize a launch.
 
-## Protocol 5 (`outcomes-v1`): Open-ended modeling outcomes
+## Protocol 5 (`outcomes-v2`): Expert open-ended modeling outcomes
 
-The historical Protocols 1–4 suite is retained as a regression check only; its prescribed-model tasks saturate at 100% across arms and must not be used to claim skill effectiveness.
+Historical Protocols 1-4 remain intact as regression checks; their prescribed-model tasks saturate at 100% across arms and must not be used to claim skill effectiveness.
 
-Protocol 5 (`outcomes-v1`) evaluates open-ended modeling decisions across multi-regime tasks without prescribing likelihoods, priors, pooling structures, validation splits, or diagnostic thresholds. Participants read read-only files in `inputs/` (plus read-only staged skills in treated arms) and write declared deliverables into `output/`. The assessor evaluates submitted artifacts in an isolated subprocess (`python -I`, resource limits, network and subprocess guards) without ever executing participant code on the host, reporting four separate components (`predictive`, `computation`, `artifact_integrity`, `leakage_audit`) alongside continuous within-case score contrasts (count CRPS, log score, operational tail Brier score, and stratified calibration).
+Protocol 5 (`outcomes-v2`) evaluates eight expert multi-regime modeling outcome families spanning all 13 canonical skills inside kernel-enforced read-only workspaces (`--ro-bind` on `TASK.md`, `inputs/`, and staged skills; writable `output/`). Submitted artifacts are graded in an isolated `python -I` assessor subprocess (resource limits, network and subprocess guards) without ever executing participant code on the host.
+
+Grading uses a **two-tier evaluation contract** built on **five non-dogmatic pillars**:
+
+- **Tier A (hard pass/fail):** Genuine probabilistic inference verified from persisted `output/idata.nc` (`posterior` and `sample_stats` groups), natural-scale prior predictive discipline on greenfield modeling tasks, independent MCMC faithfulness on `<= 25` decision-critical estimands (`0` divergences, rank-normalized R-hat `<= 1.015`, bulk ESS `>= 400`, tail ESS `>= 300`, `MCSE / SD <= 0.06`), domain-appropriate model criticism and leakage-free validation, reproducibility, and scientific/decision accuracy.
+- **Tier B (unprompted workflow-quality scorecard):** Non-leaking telemetry (`workflow_by_arm` and `tier_b_score`) measuring unprompted prior/posterior predictive checks, `log_likelihood` storage, ArviZ diagnostics, `nutpie` and `pymc.dims` adoption, and modern `DataTree` bracket indexing on PyMC 6+ runtimes without gating Tier A pass/fail.
+
+| Task ID | Runtime | Targeted skills and expert failure modes |
+|---|---|---|
+| `hsgp-scale-and-prior-sensitivity` | `core` | Large-N (`n = 1,500`) HSGP gap/extrapolation + alternative-prior sensitivity; sparse `p > n` non-conjugate overdispersed count shrinkage (`idata.nc` required) |
+| `extras-statespace-and-marginalization` | `core` | Structural state-space forecasting with missing blocks; 3-state HMM marginalization and regime recovery; strongly correlated non-funnel geometry (`nutpie` low-rank adaptation or reparameterization) |
+| `marketing-mmm-causal` | `marketing` | Multidimensional (`geo x channel`) MMM with simultaneous confounder, mediator, and collider DAG, lift-test calibration, and risk-adjusted budget optimization |
+| `marketing-choice-clv` | `marketing` | New-product launch cannibalization (`MVITS`) net-incremental decisioning; chronological RFM CLV (`ParetoNBD` + `GammaGamma`) with spend-frequency independence audit |
+| `bambi-distributional-loo` | `core` | Bambi hierarchical distributional/heteroscedastic regression with high-leverage heavy tails triggering `Pareto-k > 0.7`, LOO/stacking comparison, and marginal group slopes |
+| `pytensor-dims-and-custom-ops` | `core` | Multi-axis `pymc.dims` panel with out-of-sample `pm.set_data` coordinate updates; nonlinear `pytensor.scan` multi-step rollout; non-elementary implicit response law requiring custom PyTensor `Op` VJP + Numba lowering |
+| `causalpy-identification-audit` | `causalpy` | Synthetic Control valid identification, genuinely unidentifiable non-parallel structural-break violation, and Difference-in-Differences with calibrated placebo checks |
+| `mlops-restoration-audit` | `marketing` | De-leaked MLflow tracking and fresh-scope restoration of a `pymc-marketing` MMM on natural USD scale, `idata.nc` persistence beyond `autolog()`, and PII tracking governance |
 
 ```bash
 pixi run --locked -e extras python -m benchmark list-outcomes
 pixi run --locked -e extras python -m benchmark plan /private/outcomes-study \
   /private/identity.json --outcomes --compare PREVIOUS_COMMIT CANDIDATE_COMMIT --seed 321
-pixi run --locked -e extras python -m benchmark export /private/outcomes-study s0001 /transfer/worker-1
-pixi run --locked -e extras python -m benchmark finish /private/outcomes-study s0001 submitted \
-  --seconds 240 --reference evidence/run-1 --submission-dir /private/intake/1/output
-pixi run --locked -e extras python -m benchmark report /private/outcomes-study
+python -m benchmark.runner.campaign ASSET_DIR --runtime-dir WORKER_RUNTIME_DIR --purpose held-out
 ```
-
-Qualify the anchor family (`multi-site-count-forecast`) on public development fixtures against realistic defective baselines before any held-out campaign via `scripts/qualify_count_forecast.py` in the locked `core` worker environment.
 
 ## Historical two-arm protocols
 
@@ -165,19 +176,3 @@ Both `--answer` and `--handoff-file` must name inspected leaves in trusted, oper
 For each task separately, the observed difference is `(skills-only wins − control-only wins) / known pairs`, including ties in that denominator. Also inspect each arm's pass/fail/unknown counts, total scheduled pairs and sharp worst-/best-case differences over **all** assigned pairs. The bounds vary only the unknown binary outcomes; they are **not** confidence intervals. All-fail ties, all-pass ties, and unknown outcomes have different implications even when a headline difference looks similar. Reports never combine different models, harnesses or task mixes. One pair per task offers no estimate of repeatability. For an inferential follow-on, predeclare the population, independent replicate count, aggregation weights and uncertainty analysis before launching it.
 
 Local verification (no agents, tokens or judge): `pixi run --locked -e extras python -m pytest -q tests/test_benchmark_*.py`. This environment includes the ArviZ/PyTensor numerical comparisons. The optional native MLflow round-trip test needs its own MLflow 3.16.1 environment; without MLflow it is reported as skipped. These tests and reference answers demonstrate the mechanics, not a positive treatment effect. There are no live results bundled with this release.
-
-## Protocol 5 (`outcomes-v1`): Open-ended modeling outcomes
-
-Historical Protocols 1-4 remain intact as regression checks. Protocol 5 (`python -m benchmark list-outcomes` and `python -m benchmark plan ... --outcomes`) evaluates seven multi-regime modeling outcome families in kernel-enforced read-only workspaces (`--ro-bind` on `TASK.md`, `inputs/`, and staged skills; writable `output/`), graded in an isolated `python -I` assessor subprocess that never executes participant code:
-
-| Task ID | Runtime | Targeted skills and failure modes |
-|---|---|---|
-| `multi-site-count-forecast` | `core` | Overdispersion, zero inflation, exposure offset scaling, hierarchical pooling on sparse and unseen sites, temporal leakage |
-| `model-diagnosis-repair` | `core` | Centered funnel reparameterization, clean-MCMC misspecified likelihoods, discrete-latent marginalization and recovery (`pymc_extras`) |
-| `prior-elicitation-gp` | `core` | Natural-unit prior predictive plausibility, sparse $p > n$ shrinkage (horseshoe/R2D2), HSGP boundary and extrapolation calibration |
-| `pytensor-dims-debugging` | `core` | Un-updated PyTensor RNG replay, custom `Op` wrong gradients, silent square-grid `(region, product)` axis misalignment (`pymc.dims`) |
-| `marketing-causal-decision` | `marketing` | MMM upper-funnel mediator conditioning, lift-test calibration, marginal-ROAS budget optimization, CLV repeat-count (`N - 1`) and chronological holdout |
-| `causalpy-identification-audit` | `causalpy` | Synthetic Control donor convex-hull violations, ITS seasonal/autocorrelation misspecification, honest identification verdicts |
-| `mlops-restoration-audit` | `marketing` | Explicit `idata.nc` persistence beyond `autolog()`, native `MMM.load` restoration on original revenue scale (avoiding `MMMWrapper` `pyfunc` scaling issues), PII tracking governance |
-
-Run a live three-arm campaign via `python -m benchmark.runner.campaign ASSET_DIR --runtime-dir WORKER_RUNTIME_DIR --purpose held-out`.

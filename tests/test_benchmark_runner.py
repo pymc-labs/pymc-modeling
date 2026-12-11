@@ -9,9 +9,9 @@ import pytest
 
 from benchmark import dispatch_gate, exposure, outcomes, revisions, study
 from benchmark.runner import campaign, sandbox
-from benchmark.tasks import count_forecast as cf
+from benchmark.tasks import hsgp_scale
 
-RUNTIME_ROOT = Path("/tmp/pymc-benchmark-consolidation.4IiJxI/worker-runtime")
+RUNTIME_ROOT = Path(__file__).resolve().parents[1] / "worker-runtime"
 
 
 def test_dispatch_gate_admits_protocol_5_grant_and_rejects_replay(
@@ -54,7 +54,7 @@ def test_dispatch_gate_admits_protocol_5_grant_and_rejects_replay(
         identity,
         seed=20261208,
         repeats=1,
-        tasks=["multi-site-count-forecast"],
+        tasks=[hsgp_scale.TASK_ID],
         compare=("prev", "cand"),
         purpose="regression",
         outcomes_mode=True,
@@ -146,7 +146,7 @@ def test_dispatch_gate_admits_protocol_5_grant_and_rejects_replay(
     reason="locked worker-runtime core environment not present locally",
 )
 def test_readonly_bwrap_sandbox_blocks_input_and_skill_writes_allows_output(tmp_path):
-    case = cf.build_case(100)
+    case = hsgp_scale.build_case(100)
     work = tmp_path / "work"
     repo = Path(__file__).resolve().parents[1]
     try:
@@ -181,3 +181,17 @@ def test_sanitize_tool_text_strips_binary_control_bytes_and_crlf():
     assert "\x07" not in cleaned
     assert "col1,col2\n1,2\n" in cleaned
     assert "Downloading: 0%Downloading: 100%\n" in cleaned
+
+
+def test_bound_tool_text_truncates_oversized_shell_output_preserving_head_and_tail():
+    short = "hello world"
+    assert campaign.bound_tool_text(short, max_chars=100) == short
+
+    head = "HEAD_" + ("a" * 20000)
+    tail = ("z" * 20000) + "_TAIL"
+    big = head + tail
+    bounded = campaign.bound_tool_text(big, max_chars=24000)
+    assert len(bounded) <= 24000
+    assert bounded.startswith("HEAD_aaaa")
+    assert bounded.endswith("zzzz_TAIL")
+    assert "truncated" in bounded

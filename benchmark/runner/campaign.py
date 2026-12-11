@@ -1,4 +1,4 @@
-"""Protocol 5 (outcomes-v1) live three-arm benchmark campaign runner.
+"""Protocol 5 (outcomes-v2) live three-arm benchmark campaign runner.
 
 Enforces read-only inputs and skill snapshots inside bubblewrap, routes all
 provider requests through the one-use dispatch gate, collects declared
@@ -33,8 +33,12 @@ from .sandbox import TOOL_NAMES, TOOLS, run_worker
 DEFAULT_MODEL = "gpt-6.2-sol"
 DEFAULT_THINKING = "high"
 DEFAULT_PREVIOUS = "50fcfd015a98254378dfb1050df1742267ccb3c9"
-DEFAULT_CANDIDATE = "d7db3eefdceb87e06b52945b097ee477562b74fb"
+DEFAULT_CANDIDATE = "b95f973508773a0e617f84952d13846a53b4612b"
 EXPECTED_PYMC = {"core": "6.4.0", "marketing": "6.3.2", "causalpy": "5.28.5"}
+MAX_SHELL_OUTPUT_CHARS = 24000
+MAX_READ_OUTPUT_CHARS = 32000
+WORKER_SHELL_TIMEOUT = 540
+DEFAULT_DEADLINE_SECONDS = 1500
 
 READER = r"""
 import pathlib, sys
@@ -100,6 +104,20 @@ _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 def sanitize_tool_text(text: str) -> str:
     """Normalize CRLF and strip binary control bytes that native RPC sanitizes."""
     return _CONTROL_CHARS_RE.sub("", text.replace("\r\n", "\n"))
+
+
+def bound_tool_text(text: str, *, max_chars: int = MAX_SHELL_OUTPUT_CHARS) -> str:
+    """Bound tool output below harness truncation limits while preserving head and tail."""
+    if len(text) <= max_chars:
+        return text
+    head_len = int(max_chars * 0.58)
+    marker_tpl = "\n... [truncated {omitted} chars of {total} total] ...\n"
+    est_marker = marker_tpl.format(omitted=len(text), total=len(text))
+    tail_len = max(0, max_chars - head_len - len(est_marker))
+    omitted = len(text) - head_len - tail_len
+    marker = marker_tpl.format(omitted=omitted, total=len(text))
+    result = text[:head_len] + marker + (text[-tail_len:] if tail_len else "")
+    return result[:max_chars]
 
 
 def sha(path: Path) -> str:
@@ -341,7 +359,7 @@ class OutcomesCampaign:
         repeats: int = 4,
         seed: int | None = None,
         purpose: str = "regression",
-        deadline_seconds: int = 1200,
+        deadline_seconds: int = DEFAULT_DEADLINE_SECONDS,
         parallel: int = 4,
         model: str = DEFAULT_MODEL,
         thinking: str = DEFAULT_THINKING,
@@ -680,10 +698,25 @@ class OutcomesCampaign:
                         ]
                     )
                     try:
-                        rc, text = await run_worker(prefix, work, cmd, timeout=300)
+                        rc, text = await run_worker(
+                            prefix,
+                            work,
+                            cmd,
+                            timeout=WORKER_SHELL_TIMEOUT
+                            if name == "worker_shell"
+                            else 60,
+                        )
                     except TimeoutError:
                         rc, text = 124, "Worker command timed out"
-                    text = sanitize_tool_text(text) or "(no output)"
+                    max_chars = (
+                        MAX_SHELL_OUTPUT_CHARS
+                        if name == "worker_shell"
+                        else MAX_READ_OUTPUT_CHARS
+                    )
+                    text = (
+                        bound_tool_text(sanitize_tool_text(text), max_chars=max_chars)
+                        or "(no output)"
+                    )
                     gateway.outputs.append(text)
                     await rpc.send(
                         type="host_tool_result",
@@ -739,7 +772,7 @@ class OutcomesCampaign:
                 self.sender.route.endpoint + " via exact-byte pinned HTTPS sender"
             ),
             "owner_authorization_reference": (
-                "Direct user authorization to run Protocol 5 outcomes-v1 campaign"
+                "Direct user authorization to run Protocol 5 outcomes-v2 campaign"
             ),
             "card_policy_reference": (
                 "cold native discovery, kernel read-only inputs/skills probe, and "
@@ -788,7 +821,7 @@ class OutcomesCampaign:
 
 async def _main() -> None:
     ap = argparse.ArgumentParser(
-        description="Run a hardened Protocol 5 (outcomes-v1) live benchmark campaign."
+        description="Run a hardened Protocol 5 (outcomes-v2) live benchmark campaign."
     )
     ap.add_argument(
         "asset", type=Path, help="new output directory for campaign evidence"
@@ -802,7 +835,7 @@ async def _main() -> None:
     ap.add_argument(
         "--purpose", choices=("regression", "held-out"), default="regression"
     )
-    ap.add_argument("--deadline", type=int, default=1200)
+    ap.add_argument("--deadline", type=int, default=DEFAULT_DEADLINE_SECONDS)
     ap.add_argument("--parallel", type=int, default=4)
     ap.add_argument("--model", default=DEFAULT_MODEL)
     ap.add_argument("--thinking", default=DEFAULT_THINKING)

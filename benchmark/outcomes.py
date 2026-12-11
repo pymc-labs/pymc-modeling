@@ -1,9 +1,12 @@
-"""Protocol 5 (outcomes-v1): artifact-evaluated modeling outcome benchmarks.
+"""Protocol 5 (outcomes-v2): artifact-evaluated expert modeling outcome benchmarks.
 
-Preserves Protocols 1-4 as a regression suite while adding open-ended,
-multi-regime modeling tasks graded in an isolated assessor subprocess on
-scientific outcomes, computational health, artifact integrity, and leakage.
-Participant code is never executed on the assessor host.
+Preserves Protocols 1-4 as a regression suite while evaluating open-ended,
+multi-regime expert modeling tasks in an isolated assessor subprocess across
+two tiers: Tier A (hard pass/fail on scientific outcomes, genuine persisted
+idata.nc MCMC inference, independent faithfulness on <= 25 decision-critical
+estimands, leakage-free validation, and reproducibility) and Tier B (unprompted
+workflow-quality scorecard). Participant code is never executed on the assessor
+host.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ from pathlib import Path
 from . import exposure, handoff, revisions
 
 PROTOCOL = 5
-PROTOCOL_VERSION = "outcomes-v1"
+PROTOCOL_VERSION = "outcomes-v2"
 ARMS = revisions.ARMS
 ORDERS = tuple(permutations(ARMS))
 CONTRASTS = revisions.CONTRASTS
@@ -70,21 +73,23 @@ class OutcomeCase:
 def _registry() -> dict[str, tuple[str, Callable[[int], OutcomeCase]]]:
     """Return {task_id: (runtime_profile, builder)} for all registered outcome tasks."""
     from .tasks import (
+        bambi_loo,
         causalpy_identification,
-        count_forecast,
-        marketing_decision,
+        extras_statespace,
+        hsgp_scale,
+        marketing_choice_clv,
+        marketing_mmm_causal,
         mlops_restoration,
-        model_repair,
-        prior_gp,
-        pytensor_dims,
+        pytensor_custom_ops,
     )
 
     modules = (
-        count_forecast,
-        model_repair,
-        prior_gp,
-        pytensor_dims,
-        marketing_decision,
+        hsgp_scale,
+        extras_statespace,
+        marketing_mmm_causal,
+        marketing_choice_clv,
+        bambi_loo,
+        pytensor_custom_ops,
         causalpy_identification,
         mlops_restoration,
     )
@@ -327,6 +332,7 @@ def assess(
             "artifacts": meta,
             "components": {},
             "metrics": {},
+            "workflow": {},
         }
     if dir_error is not None:
         return {
@@ -337,6 +343,7 @@ def assess(
             "artifacts": meta,
             "components": {},
             "metrics": {},
+            "workflow": {},
         }
     if any(m["status"] == "intake_infrastructure" for m in meta.values()):
         return {
@@ -347,6 +354,7 @@ def assess(
             "artifacts": meta,
             "components": {},
             "metrics": {},
+            "workflow": {},
         }
 
     ordered_items = []
@@ -404,6 +412,7 @@ def assess(
                     "artifacts": meta,
                     "components": {},
                     "metrics": {},
+                    "workflow": {},
                 }
             evaluated = json.loads(child.stdout.decode("utf-8"))
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -415,6 +424,7 @@ def assess(
             "artifacts": meta,
             "components": {},
             "metrics": {},
+            "workflow": {},
         }
 
     if not isinstance(evaluated, dict) or type(evaluated.get("pass")) is not bool:
@@ -426,6 +436,7 @@ def assess(
             "artifacts": meta,
             "components": {},
             "metrics": {},
+            "workflow": {},
         }
     return {
         "pass": evaluated["pass"],
@@ -435,6 +446,7 @@ def assess(
         "artifacts": meta,
         "components": evaluated.get("components", {}),
         "metrics": evaluated.get("metrics", {}),
+        "workflow": evaluated.get("workflow", {}),
     }
 
 
@@ -537,6 +549,43 @@ def summarize(pairs: dict[str, dict[str, dict]], paired_binary) -> dict:
             component_summary[arm][comp] = dict(counts)
         subcheck_failures[arm] = dict(fail_counts)
 
+    workflow_indicators = sorted(
+        {
+            ind
+            for arms in pairs.values()
+            for outcome in arms.values()
+            for ind in outcome.get("workflow", {}).get("indicators", {})
+        }
+    )
+    workflow_by_arm: dict[str, dict[str, dict[str, float | int | None]]] = {}
+    for arm in ARMS:
+        arm_wf: dict[str, dict[str, float | int | None]] = {}
+        scores = [
+            float(arms[arm]["workflow"]["tier_b_score"])
+            for arms in pairs.values()
+            if isinstance(
+                arms[arm].get("workflow", {}).get("tier_b_score"), (int, float)
+            )
+        ]
+        arm_wf["tier_b_score"] = {
+            "n": len(scores),
+            "mean": statistics.fmean(scores) if scores else None,
+        }
+        for ind in workflow_indicators:
+            vals = [
+                arms[arm]["workflow"]["indicators"][ind]
+                for arms in pairs.values()
+                if isinstance(arms[arm].get("workflow", {}).get("indicators"), dict)
+                and ind in arms[arm]["workflow"]["indicators"]
+                and arms[arm]["workflow"]["indicators"][ind] is not None
+            ]
+            arm_wf[ind] = {
+                "n": len(vals),
+                "true": sum(1 for v in vals if v),
+                "rate": (sum(1 for v in vals if v) / len(vals)) if vals else None,
+            }
+        workflow_by_arm[arm] = arm_wf
+
     regimes = Counter(
         arms["control"].get("regime", "unknown") for arms in pairs.values()
     )
@@ -547,5 +596,6 @@ def summarize(pairs: dict[str, dict[str, dict]], paired_binary) -> dict:
         "continuous_contrasts": continuous_contrasts,
         "components_by_arm": component_summary,
         "subcheck_failures_by_arm": subcheck_failures,
+        "workflow_by_arm": workflow_by_arm,
         "regimes_assessed": dict(regimes),
     }
