@@ -69,6 +69,9 @@ predictions and shrinkage while retaining the ordinary pymc-extras R2D2 helper.
   analytic checks and power reweighting.
 - [Shrinkage and regularization](references/shrinkage.md) — regularized horseshoe
   scales, R2D2 variance allocation, geometry and interpretation.
+- [GP hyperparameter priors](../pymc-modeling/references/gaussian-processes.md#hyperparameter-priors)
+  — lengthscale tail calibration, PC versus inverse-gamma choices, amplitude and
+  level confounding, and function-space prior checks when `pymc-modeling` is installed.
 - For optional pymc-extras prior factories, serialization, censoring and
   posterior-as-prior transfer, see [extras model tools](../pymc-extras/references/extras-model-tools.md)
   when `pymc-extras` is installed.
