@@ -33,8 +33,9 @@ if extending registration, check density, derivatives and predictive generation.
 
 ## Data and observation identity
 
-For new models, prefer named computation when the installed APIs support the
-workflow. Given an aligned predictor matrix `X`, outcome vector `y`, unique
+For new models on PyMC `>= 6.0`, prefer named computation when the installed
+APIs support the workflow (stay on ordinary `pm.Model` and `dims=` on PyMC 5.x
+environments). Given an aligned predictor matrix `X`, outcome vector `y`, unique
 `row_ids` and ordered `feature_names`:
 
 `pmd.Data` does not inherit ordinary `pm.Data` input checks. Wrapping observations

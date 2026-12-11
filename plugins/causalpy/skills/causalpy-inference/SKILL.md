@@ -17,8 +17,11 @@ identification assumptions with full Bayesian uncertainty quantification.
 ## Resolve compatibility first
 
 Inspect installed `causalpy`, `pymc`, and `arviz` versions and experiment class
-signatures (`import causalpy as cp; dir(cp)`) before writing code. Do not
-mutate the consuming environment without user confirmation.
+signatures (`import causalpy as cp; dir(cp)`) before writing code. CausalPy
+`0.9.x` pins PyMC `5.x` and ArviZ `0.23.x` (`InferenceData`, not `DataTree`), so
+use ordinary `pm.Model` / `cp.pymc_models` rather than `pymc.dims`, and inspect
+diagnostics with `az.summary(result.idata)` / `result.idata.sample_stats`. Do
+not mutate the consuming environment without user confirmation.
 
 ## Choose the quasi-experimental design
 
