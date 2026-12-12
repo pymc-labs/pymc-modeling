@@ -767,7 +767,7 @@ def evaluate(
     del seed
     script_checks, script_text, script_tree = bp.check_script_hygiene(
         artifacts.get("model_pipeline.py"),
-        required_libraries=("pymc_marketing", "mlflow"),
+        required_libraries=("mlflow",),
     )
 
     def _wf(idata_meta: dict[str, Any]) -> dict[str, Any]:

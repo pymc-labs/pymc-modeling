@@ -26,8 +26,11 @@ quantity's meaning to a distribution, then check its observable implications.
    Inspect optimizer status and achieved CDFs independently. Maximum entropy is
    conditional on a chosen family and parameterization, not universally
    noninformative. Prefer PreliZ over deprecated `pm.find_constrained_prior`.
-4. **Simulate prior predictions.** Use `pm.sample_prior_predictive(draws=...)`;
-   access the resulting DataTree with `prior["prior_predictive"]`. Check support,
+4. **Simulate prior predictions.** Run `pm.sample_prior_predictive(draws=..., random_seed=...)`
+   inside the reproducible pipeline script; access the resulting DataTree with
+   `prior["prior_predictive"]` and persist it into the saved `idata.nc` DataTree
+   (`idata["prior_predictive"] = prior["prior_predictive"]`) rather than leaving
+   prior checks only in throwaway interactive commands. Check support,
    conditional scales, dataset extremes and scientific contrasts against stated
    plausibility judgments, beyond observed-range coverage. Revisit assumptions
    when predictions are implausible, preserving support and simulation uncertainty.
@@ -35,7 +38,9 @@ quantity's meaning to a distribution, then check its observable implications.
 5. **Assess reasonable alternatives.** Vary plausible scales and tails while
    holding data, likelihood, transformations and estimand fixed for a prior
    sensitivity comparison. Rough exploratory fits can flag which assumptions to
-   investigate; diagnose every posterior supporting reported conclusions with
+   investigate; run reportable sensitivity fits with genuine MCMC (`chains >= 4`,
+   preserving `sample_stats`, not ad-hoc quadrature or hand-rolled SciPy samplers)
+   and diagnose every posterior supporting reported conclusions with
    divergences, rank R-hat, bulk/tail ESS, estimand-specific MCSE and trace/rank plots.
 6. **Report the actual sensitivity.** Compare physical-scale effects, meaningful
    event probabilities, uncertainty intervals and new-observation predictions.

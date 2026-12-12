@@ -39,15 +39,20 @@ examples to another release.
    and lift-test calibration rather than hard-coding one curve blindly—curvature
    and inflection assumptions shift ROAS/mROAS materially. Configure priors
    explicitly via `Prior(...)` rather than trusting defaults blindly.
-4. **Check prior predictive plausibility.** Simulate prior predictions before
-   fitting; inspect implied baseline vs media share, response scales, and
-   channel ROAS distributions.
-5. **Fit, control artifact size, and diagnose thoroughly.** Start reportable
+4. **Check prior predictive plausibility.** Run `mmm.sample_prior_predictive(...)`
+   inside the reproducible pipeline script before fitting; inspect implied
+   baseline vs media share, response scales, and channel ROAS distributions, and
+   persist `prior_predictive` in the saved `idata.nc` DataTree.
+5. **Fit, control artifact size, and diagnose thoroughly.** Run genuine PyMC MCMC
+   (never ad-hoc quadrature or hand-rolled SciPy substitutes) starting reportable
    fits at `draws=1000, tune=1000, chains=4` with `nuts_sampler="nutpie"` (when
    installed and compatible) and `save_warmup=False`, increasing draws only if
    ESS/MCSE requires it so multidimensional `MMM` `idata.nc` artifacts stay fast
    and compact instead of bloating to `60+ MiB`. Pass an explicit `random_seed`,
-   save raw inference data before postprocessing, and audit divergences, rank
+   save raw inference data before postprocessing, run
+   `mmm.sample_posterior_predictive(...)` inside the pipeline script so
+   `prior_predictive`, `posterior_predictive`, and `sample_stats` are persisted
+   in `idata.nc` (not only in throwaway commands), and audit divergences, rank
    R-hat, bulk/tail ESS, MCSE, and posterior predictive fit (via
    `mmm.idata["sample_stats"]` / `mmm.idata["posterior"]`).
 6. **Calibrate with experiments when available.** Incorporate geo/conversion

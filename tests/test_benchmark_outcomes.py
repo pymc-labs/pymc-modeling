@@ -101,13 +101,18 @@ def _make_clean_hsgp_submission(
     )
 
     if regime == "gp_sparse_weakly_identified_ell":
-        oracle_mu = np.array([q["oracle_mu"] for q in queries], dtype=np.float64)
-        oracle_sd = np.array([q["oracle_sd"] for q in queries], dtype=np.float64)
-        y_chains = (
-            oracle_mu[None, None, :]
-            + rng.normal(0.0, 1.0, size=(n_chains, n_draws, n_q))
-            * oracle_sd[None, None, :]
+        oracle_log_mu = np.array(
+            [q["oracle_log_mu"] for q in queries], dtype=np.float64
         )
+        oracle_log_sd = np.array(
+            [q["oracle_log_sd"] for q in queries], dtype=np.float64
+        )
+        log_draws = (
+            oracle_log_mu[None, None, :]
+            + rng.normal(0.0, 1.0, size=(n_chains, n_draws, n_q))
+            * oracle_log_sd[None, None, :]
+        )
+        y_chains = np.maximum(0.0, np.round(np.expm1(log_draws)))
         prior_sensitive = True
     elif regime == "hsgp_boundary_extrapolation":
         ref_mu = np.array([q["ref_mu"] for q in queries], dtype=np.float64)

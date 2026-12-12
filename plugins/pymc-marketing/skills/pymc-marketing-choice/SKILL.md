@@ -42,11 +42,17 @@ selecting constructors and method names.
    test whether `NestedLogit` or `MixedLogit` is warranted when products have
    asymmetric similarity or repeat-choice panel structure.
 3. **Check prior predictive shares & elasticities.** Simulate prior choice
-   probabilities before fitting to ensure priors do not force degenerate 0/1
-   choice probabilities.
-4. **Fit and diagnose.** Inspect divergences, rank R-hat, bulk/tail ESS, and
-   MCSE (using `arviz-diagnostics` when `pymc-core` is installed). Watch for identification ridges in nested
-   dissimilarity parameters and random-coefficient scales.
+   probabilities inside the reproducible pipeline script before fitting to ensure
+   priors do not force degenerate 0/1 choice probabilities, and persist
+   `prior_predictive` into the saved `idata.nc` DataTree.
+4. **Fit and diagnose.** Fit via genuine PyMC MCMC (`nuts_sampler="nutpie"`, 4+
+   chains, explicit `random_seed`, preserving `sample_stats`) rather than
+   substituting ad-hoc quadrature or hand-rolled SciPy samplers. Run posterior
+   predictive checks inside the pipeline script and persist `posterior_predictive`
+   into `idata.nc` (not only in throwaway commands). Inspect divergences, rank
+   R-hat, bulk/tail ESS, and MCSE (using `arviz-diagnostics` when `pymc-core` is
+   installed). Watch for identification ridges in nested dissimilarity parameters
+   and random-coefficient scales.
 5. **Compute counterfactuals with uncertainty.** Evaluate market-share shifts,
    own/cross price elasticities, willingness-to-pay (WTP = `-beta_attr / beta_price`,
    checking posterior support of `beta_price` away from zero!), or MV-ITS net

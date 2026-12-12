@@ -33,7 +33,9 @@ access `idata.sample_stats` / `idata.posterior`.)
 1. **Identify the target and output.** Establish the model, observations,
    algorithm, independent chains, warmup and retained draws. A `posterior` group
    does not prove that draws came from MCMC; an observation-free model samples a
-   prior target. Preserve chains and draw order, and save inference before costly
+   prior target. For reportable `idata.nc` archives, verify draws come from
+   genuine MCMC (4+ chains with `sample_stats`), not synthetic DataTrees from
+   ad-hoc quadrature or hand-rolled SciPy samplers. Preserve chains and draw order, and save inference before costly
    postprocessing. Establish whether this is exploratory output or intended to
    support reportable inference: a rough fit may guide debugging without being
    accepted as an accurate posterior.
@@ -50,8 +52,12 @@ access `idata.sample_stats` / `idata.posterior`.)
    constraints, identifiability and parameterization. Non-centering often helps
    weakly informed hierarchies; centering can suit strong data. Higher
    `target_accept`, thinning or dropping bad chains cannot certify a repair.
-5. **Criticize predictions separately.** Generate replicated observations and
-   inspect task-relevant discrepancies, conditional calibration and uncertainty.
+5. **Criticize predictions separately.** Generate replicated observations inside
+   the reproducible pipeline script and persist `prior_predictive` and
+   `posterior_predictive` groups into the saved `idata.nc` DataTree (e.g., via
+   `pm.sample_posterior_predictive(..., extend_inferencedata=True)` or group
+   assignment) rather than leaving checks in throwaway interactive commands.
+   Inspect task-relevant discrepancies, conditional calibration and uncertainty.
    Distinguish latent means from noisy new observations. In-sample PPCs are not
    held-out predictive validation.
 6. **Evaluate the declared prediction target.** Compute pointwise log likelihood

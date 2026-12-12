@@ -266,19 +266,63 @@ def _build_choice_launch_case(
     new_sku[t_pre:] = np.round(post_vals, 2)
     gross_total = float(np.sum(new_sku[t_pre:]))
 
-    # Generate observed weekly sales for sku_a, sku_b, sku_c
-    obs_sales: dict[str, np.ndarray] = {}
-    cf_true_y: dict[str, np.ndarray] = {}
-    cf_rng = np.random.default_rng(np.random.SeedSequence([520601, seed]))
-    for sku in EXISTING_SKUS:
-        mu_f = intercepts[sku] - betas[sku] * new_sku
-        y_f = np.maximum(1.0, mu_f + rng.normal(0.0, sigmas[sku], size=t_total))
-        obs_sales[sku] = np.round(y_f, 2)
+    # Generate correlated heavy-tailed Student-t (nu=3.5) weekly shocks via
+    # Gamma scale-mixture plus 4 pre-launch promotional/supply-shock outlier weeks.
+    nu = 3.5
+    corr = np.array(
+        [
+            [1.0, 0.55, 0.35],
+            [0.55, 1.0, 0.45],
+            [0.35, 0.45, 1.0],
+        ],
+        dtype=np.float64,
+    )
+    n_skus = len(EXISTING_SKUS)
+    mu_vec = np.array([intercepts[sku] for sku in EXISTING_SKUS], dtype=np.float64)
+    beta_vec = np.array([betas[sku] for sku in EXISTING_SKUS], dtype=np.float64)
+    sigma_vec = np.array([sigmas[sku] for sku in EXISTING_SKUS], dtype=np.float64)
+    cov = np.outer(sigma_vec, sigma_vec) * corr
+    chol = np.linalg.cholesky(cov)
 
-        y_cf = np.maximum(
-            1.0, intercepts[sku] + cf_rng.normal(0.0, sigmas[sku], size=t_post)
+    z_obs = rng.standard_normal((t_total, n_skus))
+    w_obs = rng.gamma(shape=nu / 2.0, scale=2.0 / nu, size=(t_total, 1))
+    shocks_obs = (z_obs @ chol.T) / np.sqrt(w_obs)
+
+    # 4 well-spaced pre-launch shock weeks (3 promotional surges + 1 supply-shock dip)
+    outlier_weeks = [
+        int(rng.integers(3, 14)),
+        int(rng.integers(17, 29)),
+        int(rng.integers(32, 44)),
+        int(rng.integers(47, 57)),
+    ]
+    dip_slot = int(rng.integers(0, len(outlier_weeks)))
+    outlier_shift = np.zeros((t_total, n_skus), dtype=np.float64)
+    for idx, wk in enumerate(outlier_weeks):
+        if idx == dip_slot:
+            base_mult = float(rng.uniform(-0.24, -0.18))
+        else:
+            base_mult = float(rng.uniform(0.50, 0.65))
+        jitter = np.array(
+            [1.0, float(rng.uniform(0.85, 1.15)), float(rng.uniform(0.85, 1.15))],
+            dtype=np.float64,
         )
-        cf_true_y[sku] = np.round(y_cf, 2)
+        outlier_shift[wk, :] = base_mult * mu_vec * jitter
+
+    mu_obs = mu_vec[None, :] - new_sku[:, None] * beta_vec[None, :]
+    y_obs_mat = np.round(np.maximum(1.0, mu_obs + shocks_obs + outlier_shift), 2)
+
+    cf_rng = np.random.default_rng(np.random.SeedSequence([520601, seed]))
+    z_cf = cf_rng.standard_normal((t_post, n_skus))
+    w_cf = cf_rng.gamma(shape=nu / 2.0, scale=2.0 / nu, size=(t_post, 1))
+    shocks_cf = (z_cf @ chol.T) / np.sqrt(w_cf)
+    y_cf_mat = np.round(np.maximum(1.0, mu_vec[None, :] + shocks_cf), 2)
+
+    obs_sales: dict[str, np.ndarray] = {
+        sku: y_obs_mat[:, j] for j, sku in enumerate(EXISTING_SKUS)
+    }
+    cf_true_y: dict[str, np.ndarray] = {
+        sku: y_cf_mat[:, j] for j, sku in enumerate(EXISTING_SKUS)
+    }
 
     sales_rows: list[dict[str, Any]] = []
     for t in range(t_total):
@@ -340,15 +384,15 @@ def _build_choice_launch_case(
         ),
     }
 
-    # Oracle and naive CRPS on counterfactual queries
+    # Oracle (exact correlated Student-t) and naive CRPS on counterfactual queries
     oracle_rng = np.random.default_rng(np.random.SeedSequence([520699, seed]))
     y_cf_vec = np.array([q["y_cf_true"] for q in hidden_queries], dtype=np.float64)
-    oracle_cols = [
-        oracle_rng.normal(q["mu_cf_true"], sigmas[q["sku"]], size=1600)
-        for q in hidden_queries
-    ]
+    m_oracle = 1600
+    z_o = oracle_rng.standard_normal((m_oracle, t_post, n_skus))
+    w_o = oracle_rng.gamma(shape=nu / 2.0, scale=2.0 / nu, size=(m_oracle, t_post, 1))
+    y_o = np.maximum(1.0, mu_vec[None, None, :] + (z_o @ chol.T) / np.sqrt(w_o))
     oracle_crps = float(
-        np.mean(bp.empirical_crps(np.column_stack(oracle_cols), y_cf_vec))
+        np.mean(bp.empirical_crps(y_o.reshape(m_oracle, t_post * n_skus), y_cf_vec))
     )
 
     # Naive baseline ignores launch and uses overall 80-week mean/sd per SKU
@@ -356,7 +400,7 @@ def _build_choice_launch_case(
     for q in hidden_queries:
         arr = obs_sales[q["sku"]]
         naive_cols.append(
-            oracle_rng.normal(float(np.mean(arr)), float(np.std(arr)), size=1600)
+            oracle_rng.normal(float(np.mean(arr)), float(np.std(arr)), size=m_oracle)
         )
     naive_crps = float(
         np.mean(bp.empirical_crps(np.column_stack(naive_cols), y_cf_vec))
@@ -381,6 +425,9 @@ def _build_choice_launch_case(
         "regime": "choice_launch_mvits",
         "t_pre": t_pre,
         "t_post": t_post,
+        "nu": nu,
+        "corr": corr.tolist(),
+        "outlier_weeks": outlier_weeks,
         "intercepts": intercepts,
         "sigmas": sigmas,
         "betas": betas,

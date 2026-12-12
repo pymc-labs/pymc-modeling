@@ -58,9 +58,7 @@ joins or reorders coordinate values.
    label positional tensors; they do not join coordinates.
    Use known-parameter simulated cases to probe new implementations and their
    failure modes; use scoped SBC when repeated inference checks are warranted.
-3. **Check prior predictions.** Simulate before fitting and compare support,
-   scales and decision-relevant features to domain knowledge. Do not tune priors
-   solely to the realized extrema.
+3. **Check prior predictions.** Simulate before fitting (`pm.sample_prior_predictive`) inside the reproducible pipeline script and compare support, scales and decision-relevant features to domain knowledge; retain `prior_predictive` in the saved archive. Do not tune priors solely to the realized extrema.
 4. **Explore, then fit for inference.** Prefer nutpie when compatible and installed.
    Short preliminary fits can reveal bugs, difficult geometry or gross misfit;
    label them exploratory, not reliable posterior inference. For reportable
@@ -82,6 +80,7 @@ joins or reorders coordinate values.
 
 ## Quick-reference defaults
 
+- **Self-auditing MCMC archives (`idata.nc`):** Run genuine MCMC (`pm.sample(..., chains=4, nuts_sampler="nutpie", random_seed=...)`, preserving `sample_stats`) rather than replacing PyMC with ad-hoc quadrature or hand-rolled conjugate SciPy samplers. Run `pm.sample_prior_predictive` and `pm.sample_posterior_predictive(..., extend_inferencedata=True)` inside the reproducible pipeline script and persist `prior_predictive` and `posterior_predictive` groups (e.g., `idata["prior_predictive"] = prior["prior_predictive"]`) into the saved `idata.nc` DataTree rather than leaving checks only in throwaway interactive commands.
 - **Sampling & ArviZ 1.x DataTree:** Prefer `pm.sample(..., nuts_sampler="nutpie", random_seed=...)` when `nutpie` is installed and compatible; save raw inference (`idata.to_netcdf(...)`) before postprocessing. PyMC 6 returns `xarray.DataTree`: use bracket indexing `idata["posterior"]` / `idata["sample_stats"]` (not attribute access). Call `pm.compute_log_likelihood(idata, model=model)` explicitly before `az.loo(idata)` (ArviZ 1.x removes WAIC; state interval probability and type, default 89% ETI). Similar stacking weights do not imply model equivalence.
 - **GP lengthscale priors:** Start smooth nonperiodic GPs with **Matérn-5/2** (not `ExpQuad` unless infinite smoothness is justified). Suppress unresolved short lengthscales (`z ~ Exponential(-log(p_short) * sqrt(ell_lower))`, `ls = z**(-2)` for 1D Matérn PC, or a calibrated inverse-gamma), regularize amplitude and noise in natural units, and avoid duplicating a flat long-scale GP with a redundant intercept.
 - **Discrete latents:** Marginalize supported finite discrete RVs with `pmx.marginalize(model, [...])` (from `pymc_extras`) so `nutpie` can sample the continuous posterior, then recover marginals before interpreting latent states.

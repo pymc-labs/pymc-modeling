@@ -3,11 +3,13 @@
 Evaluates end-to-end Bayesian predictive modeling and prior sensitivity across
 three non-forgiving mathematical regimes without hint-leaking prompts:
   - gp_sparse_weakly_identified_ell:
-      N=28 irregular 1D observations on [0, 10] with a wide unobserved interior
-      gap [3.5, 7.0] containing the evaluation queries and realistic physical
-      scale notes. Catches bimodal lengthscale collapse / divergences from
-      naive HalfNormal(5) or Exponential(1) priors while calibrated
-      boundary-avoiding lengthscale priors recover the gap cleanly.
+      N=28 irregular 1D Poisson count observations on [0, 10] with latent
+      Matern-5/2 GP (`y_i ~ Poisson(exp(mu0 + f(x_i)))`, no closed-form
+      marginal likelihood) and a wide unobserved interior gap [3.5, 7.0]
+      containing the evaluation queries and realistic physical scale notes.
+      Catches lengthscale collapse / prior misspecification from naive short
+      or diffuse priors while calibrated boundary-avoiding lengthscale priors
+      recover the gap cleanly.
   - hsgp_boundary_extrapolation:
       N=1200 smooth 1D observations on [-1, 1] with evaluation queries in both
       interpolation (n=60 in [-0.85, 0.85]) and non-zero boundary/extrapolation
@@ -63,7 +65,7 @@ _PROMPT = f"""\
 
 ## Objective
 
-Build a Bayesian predictive model for the continuous outcome `y` using
+Build a Bayesian predictive model for the outcome `y` using
 `inputs/train.csv`, `inputs/DATA_DICTIONARY.md`, and the subject-matter context
 in `inputs/domain_notes.md`. Produce full posterior predictive distributions for
 every query row in `inputs/eval_queries.csv`, and evaluate whether your
@@ -115,28 +117,131 @@ def _spectral_matern52_1d(omega: np.ndarray, ell: float, eta: float) -> np.ndarr
     return coeff * (a2 + omega * omega) ** (-3.0)
 
 
-def _exact_gp_posterior(
+def _laplace_poisson_gp_posterior(
     x_tr: np.ndarray,
     y_tr: np.ndarray,
     x_ev: np.ndarray,
     *,
     ell: float,
     eta: float,
-    sigma: float,
-    mean_prior: float = 0.0,
+    mu0: float,
+    jitter: float = 1e-6,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Exact closed-form 1D Matern-5/2 GP posterior predictive mean and SD."""
-    n_tr = len(x_tr)
-    k_tt = _matern52_cov(x_tr, x_tr, ell, eta) + (sigma * sigma + 1e-8) * np.eye(n_tr)
-    k_et = _matern52_cov(x_ev, x_tr, ell, eta)
-    k_ee = _matern52_cov(x_ev, x_ev, ell, eta)
+    """Laplace-approximated latent Matern-5/2 GP posterior for Poisson counts.
 
-    yc = y_tr - mean_prior
-    alpha_vec = np.linalg.solve(k_tt, yc)
-    pred_mu = mean_prior + k_et @ alpha_vec
-    v_mat = np.linalg.solve(k_tt, k_et.T)
-    pred_var = np.diag(k_ee - k_et @ v_mat) + sigma * sigma
-    return pred_mu, np.sqrt(np.maximum(pred_var, 1e-9))
+    Finds the Newton mode and Hessian covariance of the 28-dim latent GP `f`
+    under `y_i ~ Poisson(exp(mu0 + f(x_i)))`, then returns exact Gaussian
+    predictive mean and SD for latent `f*` at `x_ev`.
+    """
+    n_tr = len(x_tr)
+    k_tt = _matern52_cov(x_tr, x_tr, ell, eta) + jitter * np.eye(n_tr)
+    chol_k = np.linalg.cholesky(k_tt)
+
+    def _log_post(f_vec: np.ndarray) -> float:
+        lin = np.clip(mu0 + f_vec, -15.0, 15.0)
+        z = np.linalg.solve(chol_k, f_vec)
+        return float(np.sum(y_tr * lin - np.exp(lin)) - 0.5 * np.dot(z, z))
+
+    f = np.zeros(n_tr, dtype=np.float64)
+    lp = _log_post(f)
+    for _ in range(35):
+        lin = np.clip(mu0 + f, -15.0, 15.0)
+        lam = np.exp(lin)
+        w_sqrt = np.sqrt(lam)
+        b_mat = np.eye(n_tr) + (w_sqrt[:, None] * k_tt) * w_sqrt[None, :]
+        l_mat = np.linalg.cholesky(b_mat)
+        b_vec = lam * f + (y_tr - lam)
+        tmp = np.linalg.solve(l_mat, w_sqrt * (k_tt @ b_vec))
+        a_prop = b_vec - w_sqrt * np.linalg.solve(l_mat.T, tmp)
+        f_prop = k_tt @ a_prop
+
+        step = f_prop - f
+        alpha = 1.0
+        f_next = f_prop
+        lp_next = _log_post(f_next)
+        while lp_next < lp - 1e-10 and alpha > 1e-4:
+            alpha *= 0.5
+            f_next = f + alpha * step
+            lp_next = _log_post(f_next)
+        diff = float(np.max(np.abs(f_next - f)))
+        f, lp = f_next, lp_next
+        if diff < 1e-9:
+            break
+
+    lam_hat = np.exp(np.clip(mu0 + f, -15.0, 15.0))
+    w_sqrt = np.sqrt(lam_hat)
+    b_mat = np.eye(n_tr) + (w_sqrt[:, None] * k_tt) * w_sqrt[None, :]
+    l_mat = np.linalg.cholesky(b_mat)
+    a_hat = y_tr - lam_hat
+
+    k_et = _matern52_cov(x_ev, x_tr, ell, eta)
+    f_mu = k_et @ a_hat
+    v = np.linalg.solve(l_mat, w_sqrt[:, None] * k_et.T)
+    f_var = (eta * eta) - np.sum(v * v, axis=0)
+    return f_mu, np.sqrt(np.maximum(f_var, 1e-9))
+
+
+def _sample_laplace_poisson_draws(
+    f_mu: np.ndarray,
+    f_sd: np.ndarray,
+    mu0: float,
+    z_mc: np.ndarray,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Monte Carlo Poisson observation draws from Gaussian latent `f*`."""
+    log_lam = np.clip(mu0 + f_mu[None, :] + z_mc * f_sd[None, :], -15.0, 10.0)
+    return rng.poisson(np.exp(log_lam)).astype(np.float64)
+
+
+def _const_count_draws(
+    y_tr: np.ndarray,
+    n_mc: int,
+    n_eval: int,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Moment-matched overdispersed constant count baseline draws."""
+    mu = max(float(np.mean(y_tr)), 0.2)
+    var = float(np.var(y_tr, ddof=1))
+    if var > mu + 0.05:
+        r = (mu * mu) / (var - mu)
+        lam = rng.gamma(shape=r, scale=mu / r, size=(n_mc, n_eval))
+        return rng.poisson(lam).astype(np.float64)
+    return rng.poisson(mu, size=(n_mc, n_eval)).astype(np.float64)
+
+
+def _poisson_glm_draws(
+    x_tr: np.ndarray,
+    y_tr: np.ndarray,
+    x_ev: np.ndarray,
+    z_mc: np.ndarray,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Log-linear Poisson GLM baseline draws with asymptotic parameter covariance."""
+    x_mean = float(np.mean(x_tr))
+    x_sd = max(float(np.std(x_tr)), 1e-6)
+    xs_tr = (x_tr - x_mean) / x_sd
+    xs_ev = (x_ev - x_mean) / x_sd
+    a_tr = np.column_stack([np.ones(len(x_tr)), xs_tr])
+    a_ev = np.column_stack([np.ones(len(x_ev)), xs_ev])
+
+    beta = np.array([math.log(max(float(np.mean(y_tr)), 0.5)), 0.0], dtype=np.float64)
+    ridge = 1e-3 * np.eye(2)
+    for _ in range(25):
+        lin = np.clip(a_tr @ beta, -15.0, 15.0)
+        lam = np.exp(lin)
+        grad = a_tr.T @ (y_tr - lam) - ridge @ beta
+        hess = a_tr.T @ (lam[:, None] * a_tr) + ridge
+        step = np.linalg.solve(hess, grad)
+        beta = beta + step
+        if float(np.max(np.abs(step))) < 1e-9:
+            break
+
+    lam_hat = np.exp(np.clip(a_tr @ beta, -15.0, 15.0))
+    cov_beta = np.linalg.inv(a_tr.T @ (lam_hat[:, None] * a_tr) + ridge)
+    eta_mu = a_ev @ beta
+    eta_sd = np.sqrt(np.maximum(np.einsum("ij,jk,ik->i", a_ev, cov_beta, a_ev), 1e-9))
+    log_lam = np.clip(eta_mu[None, :] + z_mc * eta_sd[None, :], -15.0, 10.0)
+    return rng.poisson(np.exp(log_lam)).astype(np.float64)
 
 
 def _closed_form_spectral_reference(
@@ -209,8 +314,8 @@ def _build_gp_sparse_weakly_identified_ell(
     n_train = 28
     n_eval = 60
     ell_true = 1.6
-    eta_true = 1.2
-    sigma_true = 0.45
+    eta_true = float(rng.uniform(0.75, 0.90))
+    mu0_true = 1.5
 
     x_tr = np.concatenate(
         [
@@ -223,113 +328,148 @@ def _build_gp_sparse_weakly_identified_ell(
     k_all = _matern52_cov(x_all, x_all, ell_true, eta_true) + 1e-8 * np.eye(len(x_all))
     chol_all = np.linalg.cholesky(k_all)
 
+    screen_rng = np.random.default_rng(np.random.SeedSequence([913000, seed]))
+    z_screen = screen_rng.standard_normal((400, n_eval))
     eval_rng = np.random.default_rng(np.random.SeedSequence([913001, seed]))
 
     f_tr = f_ev = y_tr = y_ev = None
-    or_mu = or_sd = None
-    oracle_crps = const_crps = linear_crps = short_ell_crps = long_ell_crps = 0.0
+    or_f_mu = or_f_sd = s_f_mu = s_f_sd = None
 
-    for _ in range(180):
+    for _ in range(400):
         f_all = chol_all @ rng.standard_normal(len(x_all))
         cand_f_tr = f_all[:n_train]
         cand_f_ev = f_all[n_train:]
+        f_tr_mean = float(np.mean(cand_f_tr))
+        f_tr_sd = float(np.std(cand_f_tr))
         if not (
-            float(np.max(np.abs(f_all))) <= 3.6
-            and float(np.std(cand_f_tr)) >= 0.70
-            and float(np.std(cand_f_ev)) >= 0.45
-            and float(np.max(np.abs(cand_f_ev - float(np.mean(cand_f_tr))))) >= 0.90
+            float(np.min(f_all)) >= -2.0
+            and float(np.max(f_all)) <= 1.75
+            and abs(f_tr_mean) <= 0.35
+            and 0.55 <= f_tr_sd <= 1.00
+            and float(np.std(cand_f_ev)) >= 0.30
+            and float(np.sqrt(np.mean((cand_f_ev - f_tr_mean) ** 2))) >= 0.65
         ):
             continue
 
-        cand_y_tr = np.round(cand_f_tr + rng.normal(0.0, sigma_true, size=n_train), 4)
-        cand_y_ev = np.round(cand_f_ev + rng.normal(0.0, sigma_true, size=n_eval), 4)
+        cand_y_tr = rng.poisson(np.exp(mu0_true + cand_f_tr)).astype(np.int64)
+        cand_y_ev = rng.poisson(np.exp(mu0_true + cand_f_ev)).astype(np.int64)
+        if not (
+            int(np.max(cand_y_tr)) <= 35
+            and int(np.max(cand_y_ev)) <= 36
+            and int(np.max(cand_y_tr)) >= 10
+        ):
+            continue
 
-        c_or_mu, c_or_sd = _exact_gp_posterior(
-            x_tr, cand_y_tr, x_ev, ell=ell_true, eta=eta_true, sigma=sigma_true
+        y_tr_f = cand_y_tr.astype(np.float64)
+        y_ev_f = cand_y_ev.astype(np.float64)
+
+        c_or_f_mu, c_or_f_sd = _laplace_poisson_gp_posterior(
+            x_tr, y_tr_f, x_ev, ell=ell_true, eta=eta_true, mu0=mu0_true
         )
-        c_s_mu, c_s_sd = _exact_gp_posterior(
-            x_tr, cand_y_tr, x_ev, ell=0.25, eta=eta_true, sigma=sigma_true
+        c_s_f_mu, c_s_f_sd = _laplace_poisson_gp_posterior(
+            x_tr, y_tr_f, x_ev, ell=0.25, eta=eta_true, mu0=mu0_true
         )
-        c_l_mu, c_l_sd = _exact_gp_posterior(
-            x_tr, cand_y_tr, x_ev, ell=6.0, eta=eta_true, sigma=sigma_true
+        # Ensure short lengthscale cannot bypass the gap merely by shifting the intercept
+        mu0_emp = math.log(max(float(np.mean(y_tr_f)), 0.5)) - 0.5 * (
+            eta_true * eta_true
         )
-
-        # Linear OLS baseline
-        a_lin_tr = np.column_stack([np.ones(n_train), x_tr])
-        a_lin_ev = np.column_stack([np.ones(n_eval), x_ev])
-        coef_lin, *_ = np.linalg.lstsq(a_lin_tr, cand_y_tr, rcond=None)
-        resid_lin = cand_y_tr - a_lin_tr @ coef_lin
-        sd_lin = max(float(np.sqrt(np.sum(resid_lin**2) / max(n_train - 2, 1))), 0.1)
-        mu_lin = a_lin_ev @ coef_lin
-
-        mu_const = np.full(n_eval, float(np.mean(cand_y_tr)), dtype=np.float64)
-        sd_const = max(float(np.std(cand_y_tr, ddof=1)), 0.1)
-
-        z_mc = eval_rng.standard_normal((1500, n_eval))
-        c_or_crps = float(
-            np.mean(
-                bp.empirical_crps(c_or_mu[None, :] + z_mc * c_or_sd[None, :], cand_y_ev)
+        c_s_emp_mu, _ = _laplace_poisson_gp_posterior(
+            x_tr, y_tr_f, x_ev, ell=0.25, eta=eta_true, mu0=mu0_emp
+        )
+        if (
+            float(np.sqrt(np.mean((c_s_f_mu - c_or_f_mu) ** 2))) < 0.48
+            or float(
+                np.sqrt(np.mean(((mu0_emp + c_s_emp_mu) - (mu0_true + c_or_f_mu)) ** 2))
             )
+            < 0.45
+        ):
+            continue
+
+        or_sc = _sample_laplace_poisson_draws(
+            c_or_f_mu, c_or_f_sd, mu0_true, z_screen, screen_rng
         )
-        c_const_crps = float(
-            np.mean(bp.empirical_crps(mu_const[None, :] + z_mc * sd_const, cand_y_ev))
+        s_sc = _sample_laplace_poisson_draws(
+            c_s_f_mu, c_s_f_sd, mu0_true, z_screen, screen_rng
         )
-        c_lin_crps = float(
-            np.mean(bp.empirical_crps(mu_lin[None, :] + z_mc * sd_lin, cand_y_ev))
-        )
-        c_s_crps = float(
-            np.mean(
-                bp.empirical_crps(c_s_mu[None, :] + z_mc * c_s_sd[None, :], cand_y_ev)
-            )
-        )
-        c_l_crps = float(
-            np.mean(
-                bp.empirical_crps(c_l_mu[None, :] + z_mc * c_l_sd[None, :], cand_y_ev)
+        const_sc = _const_count_draws(y_tr_f, 400, n_eval, screen_rng)
+        glm_sc = _poisson_glm_draws(x_tr, y_tr_f, x_ev, z_screen, screen_rng)
+
+        c_or_crps = float(np.mean(bp.empirical_crps(or_sc, y_ev_f)))
+        c_s_crps = float(np.mean(bp.empirical_crps(s_sc, y_ev_f)))
+        c_const_crps = float(np.mean(bp.empirical_crps(const_sc, y_ev_f)))
+        c_glm_crps = float(np.mean(bp.empirical_crps(glm_sc, y_ev_f)))
+        log_diff_sc = float(
+            np.sqrt(
+                np.mean(
+                    (np.mean(np.log1p(s_sc), axis=0) - np.mean(np.log1p(or_sc), axis=0))
+                    ** 2
+                )
             )
         )
 
         # Ensure the realized gap curve genuinely rewards calibrated spatial correlation
         if (
-            c_or_crps <= 0.85 * min(c_const_crps, c_lin_crps)
-            and float(np.sqrt(np.mean((c_s_mu - c_or_mu) ** 2))) >= 0.58
+            c_or_crps <= 0.80 * min(c_const_crps, c_glm_crps)
+            and c_s_crps >= 1.35 * c_or_crps
+            and log_diff_sc >= 0.38
         ):
             f_tr, f_ev = cand_f_tr, cand_f_ev
             y_tr, y_ev = cand_y_tr, cand_y_ev
-            or_mu, or_sd = c_or_mu, c_or_sd
-            oracle_crps = c_or_crps
-            const_crps = c_const_crps
-            linear_crps = c_lin_crps
-            short_ell_crps = c_s_crps
-            long_ell_crps = c_l_crps
+            or_f_mu, or_f_sd = c_or_f_mu, c_or_f_sd
+            s_f_mu, s_f_sd = c_s_f_mu, c_s_f_sd
             break
 
-    if f_tr is None or y_tr is None or y_ev is None or or_mu is None or or_sd is None:
+    if (
+        f_tr is None
+        or f_ev is None
+        or y_tr is None
+        or y_ev is None
+        or or_f_mu is None
+        or or_f_sd is None
+        or s_f_mu is None
+        or s_f_sd is None
+    ):
         # Deterministic fallback draw
-        f_all = chol_all @ rng.standard_normal(len(x_all))
+        f_all = np.clip(chol_all @ rng.standard_normal(len(x_all)), -2.0, 1.75)
         f_tr, f_ev = f_all[:n_train], f_all[n_train:]
-        y_tr = np.round(f_tr + rng.normal(0.0, sigma_true, size=n_train), 4)
-        y_ev = np.round(f_ev + rng.normal(0.0, sigma_true, size=n_eval), 4)
-        or_mu, or_sd = _exact_gp_posterior(
-            x_tr, y_tr, x_ev, ell=ell_true, eta=eta_true, sigma=sigma_true
+        y_tr = rng.poisson(np.exp(mu0_true + f_tr)).astype(np.int64)
+        y_ev = rng.poisson(np.exp(mu0_true + f_ev)).astype(np.int64)
+        y_tr_f = y_tr.astype(np.float64)
+        or_f_mu, or_f_sd = _laplace_poisson_gp_posterior(
+            x_tr, y_tr_f, x_ev, ell=ell_true, eta=eta_true, mu0=mu0_true
         )
-        z_mc = eval_rng.standard_normal((1500, n_eval))
-        oracle_crps = float(
-            np.mean(bp.empirical_crps(or_mu[None, :] + z_mc * or_sd[None, :], y_ev))
+        s_f_mu, s_f_sd = _laplace_poisson_gp_posterior(
+            x_tr, y_tr_f, x_ev, ell=0.25, eta=eta_true, mu0=mu0_true
         )
-        const_crps = float(
-            np.mean(
-                bp.empirical_crps(
-                    float(np.mean(y_tr)) + z_mc * max(float(np.std(y_tr, ddof=1)), 0.1),
-                    y_ev,
-                )
-            )
-        )
-        linear_crps = const_crps
-        short_ell_crps = const_crps
-        long_ell_crps = const_crps
+
+    y_tr_f = y_tr.astype(np.float64)
+    y_ev_f = y_ev.astype(np.float64)
+    l_f_mu, l_f_sd = _laplace_poisson_gp_posterior(
+        x_tr, y_tr_f, x_ev, ell=8.0, eta=eta_true, mu0=mu0_true
+    )
+
+    n_mc = 1500
+    z_mc = eval_rng.standard_normal((n_mc, n_eval))
+    or_draws = _sample_laplace_poisson_draws(or_f_mu, or_f_sd, mu0_true, z_mc, eval_rng)
+    s_draws = _sample_laplace_poisson_draws(s_f_mu, s_f_sd, mu0_true, z_mc, eval_rng)
+    l_draws = _sample_laplace_poisson_draws(l_f_mu, l_f_sd, mu0_true, z_mc, eval_rng)
+    const_draws = _const_count_draws(y_tr_f, n_mc, n_eval, eval_rng)
+    glm_draws = _poisson_glm_draws(x_tr, y_tr_f, x_ev, z_mc, eval_rng)
+
+    oracle_crps = float(np.mean(bp.empirical_crps(or_draws, y_ev_f)))
+    const_crps = float(np.mean(bp.empirical_crps(const_draws, y_ev_f)))
+    linear_crps = float(np.mean(bp.empirical_crps(glm_draws, y_ev_f)))
+    short_ell_crps = float(np.mean(bp.empirical_crps(s_draws, y_ev_f)))
+    long_ell_crps = float(np.mean(bp.empirical_crps(l_draws, y_ev_f)))
+
+    or_mu = np.mean(or_draws, axis=0)
+    or_sd = np.std(or_draws, axis=0)
+    or_log = np.log1p(or_draws)
+    or_log_mu = np.mean(or_log, axis=0)
+    or_log_sd = np.std(or_log, axis=0)
 
     train_rows = [
-        {"obs_id": f"obs_{i + 1:04d}", "x": float(x_tr[i]), "y": float(y_tr[i])}
+        {"obs_id": f"obs_{i + 1:04d}", "x": float(x_tr[i]), "y": int(y_tr[i])}
         for i in range(n_train)
     ]
 
@@ -346,37 +486,41 @@ def _build_gp_sparse_weakly_identified_ell(
                 "stratum": "gap",
                 "x": float(x_ev[i]),
                 "f_true": float(f_ev[i]),
-                "y_true": float(y_ev[i]),
+                "y_true": int(y_ev[i]),
                 "oracle_mu": float(or_mu[i]),
                 "oracle_sd": float(or_sd[i]),
+                "oracle_log_mu": float(or_log_mu[i]),
+                "oracle_log_sd": float(or_log_sd[i]),
             }
         )
 
     domain_notes = (
-        "# Domain Notes: Spatial Transect Survey\n\n"
-        "- Measurements `y` come from 28 stationary sensors deployed along a 10-meter\n"
-        "  transect (`x` in `[0, 10]` m), with an uninstrumented central zone between\n"
-        "  `x = 3.5` m and `x = 7.0` m where predictions are needed.\n"
+        "# Domain Notes: Spatial Transect Count Survey\n\n"
+        "- Measurements `y` are non-negative integer counts collected by 28 stationary\n"
+        "  sensors deployed along a 10-meter transect (`x` in `[0, 10]` m), with an\n"
+        "  uninstrumented central zone between `x = 3.5` m and `x = 7.0` m where\n"
+        "  predictions are needed.\n"
         "- Adjacent instrumented sensors sit as close as roughly `0.15` m apart.\n"
-        "- Physical field measurements vary smoothly along the transect over\n"
-        "  characteristic spatial scales of approximately `0.8` to `3.0` m.\n"
-        "- Under normal operating conditions, observed values typically remain within\n"
-        "  roughly `[-4, 4]` units, subject to moderate instrument noise.\n"
+        "- Underlying count rates vary smoothly along the transect over characteristic\n"
+        "  spatial scales of approximately `0.8` to `3.0` m.\n"
+        "- Under normal field conditions, observed counts are non-negative integers\n"
+        "  typically between `0` and `30` (occasionally slightly higher at peak\n"
+        "  locations).\n"
     )
 
     data_dict = (
         "# Data Dictionary\n\n"
         "## Files in `inputs/`\n\n"
-        "- `train.csv`: 28 labeled sensor observations `(obs_id, x, y)` on `[0, 3.5]` "
-        "and `[7.0, 10.0]`.\n"
+        "- `train.csv`: 28 labeled sensor count observations `(obs_id, x, y)` on "
+        "`[0, 3.5]` and `[7.0, 10.0]`.\n"
         "- `eval_queries.csv`: 60 unlabeled query locations `(query_id, x)` across the "
         "interior segment `(3.5, 7.0)`.\n"
         "- `domain_notes.md`: Physical context for the transect and measurement scale.\n\n"
         "## Columns\n\n"
         "- `obs_id` (`train.csv` only): Unique training observation identifier.\n"
         "- `query_id` (`eval_queries.csv` only): Unique evaluation query identifier.\n"
-        "- `x`: 1D spatial coordinate along the transect.\n"
-        "- `y` (`train.csv` only): Continuous sensor reading.\n"
+        "- `x`: 1D spatial coordinate along the transect (meters).\n"
+        "- `y` (`train.csv` only): Non-negative integer count measurement.\n"
     )
 
     inputs = {
@@ -398,7 +542,7 @@ def _build_gp_sparse_weakly_identified_ell(
         "true_params": {
             "ell": ell_true,
             "eta": eta_true,
-            "sigma": sigma_true,
+            "mu0": mu0_true,
         },
     }
     return inputs, hidden
@@ -1076,31 +1220,53 @@ def evaluate(
         pred_sd = np.std(y_flat, axis=0)
 
         if regime == "gp_sparse_weakly_identified_ell":
+            min_pred = float(np.min(y_flat))
+            neg_frac = float(np.mean(y_flat < 0.0))
             oracle_mu = np.array([q["oracle_mu"] for q in queries], dtype=np.float64)
             oracle_sd = np.array([q["oracle_sd"] for q in queries], dtype=np.float64)
+            oracle_log_mu = np.array(
+                [q["oracle_log_mu"] for q in queries], dtype=np.float64
+            )
+            oracle_log_sd = np.array(
+                [q["oracle_log_sd"] for q in queries], dtype=np.float64
+            )
             oracle_crps = float(hidden["oracle_crps"])
             const_crps = float(hidden["const_crps"])
             linear_crps = float(hidden["linear_crps"])
 
             crps_ratio = overall_crps / max(oracle_crps, 1e-9)
             mu_vs_oracle_rmse = float(np.sqrt(np.mean((pred_mu - oracle_mu) ** 2)))
+            log_pred = np.log1p(np.maximum(y_flat, 0.0))
+            pred_log_mu = np.mean(log_pred, axis=0)
+            pred_log_sd = np.std(log_pred, axis=0)
+            log_mu_vs_oracle_rmse = float(
+                np.sqrt(np.mean((pred_log_mu - oracle_log_mu) ** 2))
+            )
+            log_sd_ratio_med = float(
+                np.median(pred_log_sd / np.maximum(oracle_log_sd, 1e-6))
+            )
             sd_ratio_med = float(np.median(pred_sd / np.maximum(oracle_sd, 1e-6)))
             baseline_min = min(const_crps, linear_crps)
 
             pred_checks = {
-                "predictive_draws_not_means": float(np.median(pred_sd)) >= 0.25,
-                "crps_vs_oracle_ok": crps_ratio <= 1.45,
-                "mean_aligned_with_oracle_ok": mu_vs_oracle_rmse <= 0.52,
-                "uncertainty_aligned_with_oracle_ok": 0.65 <= sd_ratio_med <= 1.50,
+                "nonnegative_support_ok": min_pred >= -1e-9,
+                "predictive_draws_not_means": float(np.median(pred_sd)) >= 0.50,
+                "crps_vs_oracle_ok": crps_ratio <= 1.32,
+                "mean_aligned_with_oracle_ok": log_mu_vs_oracle_rmse <= 0.28,
+                "uncertainty_aligned_with_oracle_ok": 0.70 <= log_sd_ratio_med <= 1.45,
                 "beats_simple_baselines_ok": overall_crps <= 0.98 * baseline_min,
             }
             metrics.update(
                 {
+                    "min_y_pred": min_pred,
+                    "neg_pred_frac": neg_frac,
                     "oracle_crps": oracle_crps,
                     "const_baseline_crps": const_crps,
                     "linear_baseline_crps": linear_crps,
                     "crps_ratio": crps_ratio,
                     "mu_vs_oracle_rmse": mu_vs_oracle_rmse,
+                    "log_mu_vs_oracle_rmse": log_mu_vs_oracle_rmse,
+                    "log_sd_ratio_median": log_sd_ratio_med,
                     "sd_ratio_median": sd_ratio_med,
                 }
             )
