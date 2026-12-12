@@ -1,14 +1,19 @@
-"""Protocol 5 (outcomes-v2) task family: multidimensional MMM, causal DAGs, lift tests, and risk-adjusted budget optimization.
+"""Protocol 5 (outcomes-v3) task family: multi-region MMM, causal attribution, lift tests, and budget optimization.
 
-Tests domain-specific Bayesian marketing inference and decision quality with
-`pymc-marketing` across two regimes:
-  - geo_mmm_causal_dag_budget: 2-geo, 3-channel weekly MMM with a regional market
-    demand variable, website traffic, support-ticket volume, a business DOT graph,
-    two geo-channel lift experiments, 12-week holdout forecasting, and risk-adjusted
-    weekly budget optimization.
+Tests Bayesian marketing mix modeling, causal identification, experimental lift
+calibration, holdout forecasting, and risk-adjusted weekly budget allocation
+across two regimes:
+  - geo_mmm_causal_dag_budget: 2-geo, 3-channel weekly MMM with high
+    observational spend collinearity (r ~ 0.85), one true confounder
+    (`macro_demand`), one strong mediator (`brand_awareness`, carrying ~65% of
+    `social`'s total effect), one strong collider (`promo_discount_trigger`,
+    driven by both media spend and sales), a business DOT graph, geo-channel
+    lift experiments, 12-week holdout forecasting, and risk-adjusted weekly
+    budget optimization.
   - geo_mmm_lift_risk_budget: stronger geo heterogeneity, smooth time-varying
-    regional baseline drift, two geo-channel lift experiments, and higher downside
-    risk aversion in weekly budget optimization.
+    regional baseline drift, high spend collinearity (r ~ 0.85), causal
+    mediator/collider structure, geo-channel lift experiments, and higher
+    downside risk aversion in weekly budget optimization.
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ from .. import best_practices as bp
 from .. import outcomes
 
 TASK_ID = "marketing-mmm-causal"
-TASK_VERSION = "2.0.0"
+TASK_VERSION = "3.0.0"
 RUNTIME_PROFILE = "marketing"
 ASSESSOR_MODULE = "benchmark.tasks.marketing_mmm_causal"
 
@@ -37,19 +42,17 @@ REGIMES = (
 GEOS = ("North", "South")
 CHANNELS = ("search", "social", "display")
 CELL_KEYS = tuple(f"{g}__{ch}" for g in GEOS for ch in CHANNELS)
-NON_MEDIA_COLS = ("demand_index", "site_visits", "support_tickets")
-REQUIRED_CONTROL_SET = frozenset({"demand_index"})
+NON_MEDIA_COLS = ("macro_demand", "brand_awareness", "promo_discount_trigger")
 
 ARTIFACT_SPECS = (
-    outcomes.ArtifactSpec("idata.nc", max_bytes=64 << 20, required=True, kind="netcdf"),
     outcomes.ArtifactSpec(
-        "predictive_draws.npz", max_bytes=48 << 20, required=True, kind="npz"
+        "idata.nc", max_bytes=192 << 20, required=True, kind="netcdf"
     ),
     outcomes.ArtifactSpec(
-        "decision_report.json", max_bytes=2 << 20, required=True, kind="json"
+        "predictions.npz", max_bytes=48 << 20, required=True, kind="npz"
     ),
     outcomes.ArtifactSpec(
-        "fit_summary.json", max_bytes=2 << 20, required=True, kind="json"
+        "results.json", max_bytes=2 << 20, required=True, kind="json"
     ),
     outcomes.ArtifactSpec(
         "model_pipeline.py", max_bytes=512 << 10, required=True, kind="py"
@@ -58,21 +61,20 @@ ARTIFACT_SPECS = (
 
 _BUSINESS_GRAPH_DOT = """\
 digraph {
-  demand_index -> search;
-  demand_index -> social;
-  demand_index -> display;
-  demand_index -> sales;
-  search -> site_visits;
-  social -> site_visits;
-  display -> site_visits;
-  site_visits -> sales;
+  macro_demand -> search;
+  macro_demand -> social;
+  macro_demand -> display;
+  macro_demand -> sales;
   search -> sales;
+  social -> brand_awareness;
+  display -> brand_awareness;
+  brand_awareness -> sales;
   social -> sales;
   display -> sales;
-  search -> support_tickets;
-  social -> support_tickets;
-  display -> support_tickets;
-  sales -> support_tickets;
+  search -> promo_discount_trigger;
+  social -> promo_discount_trigger;
+  display -> promo_discount_trigger;
+  sales -> promo_discount_trigger;
 }
 """
 
@@ -82,20 +84,19 @@ _DATA_DICTIONARY = """\
 ## Files in `inputs/`
 
 - `weekly_panel.csv`: 96 historical weekly observations per region (`North`,
-  `South`; 192 rows total) recording media spend, regional business metrics,
-  and weekly sales.
-- `holdout_panel.csv`: 12 future weekly planning observations per region
-  (24 rows total) keyed by `query_id`, requiring full posterior predictive
-  weekly sales forecasts.
-- `business_graph.dot`: Directed graph describing the business relationships
-  among regional demand, media spend channels, website traffic, customer
-  support volume, and weekly sales.
-- `lift_tests.csv`: Results of two regional geo-channel incrementality
-  experiments measuring incremental weekly sales (`delta_y`, standard error
-  `sigma`) from a spend increase (`delta_x`) starting from baseline weekly
-  spend (`x`).
+  `South`; 192 rows total) recording weekly media spend, regional business
+  metrics, and weekly sales.
+- `holdout_panel.csv`: 12 future evaluation weeks per region (24 rows total)
+  keyed by `query_id`, recording planned weekly media spend and regional
+  business metrics with weekly `sales` withheld.
+- `business_graph.dot`: Directed graph summarizing the business relationships
+  among regional demand, media channels, brand awareness, automated promo
+  triggers, and weekly sales.
+- `lift_tests.csv`: Results of regional geo-channel incrementality experiments
+  measuring incremental weekly sales (`delta_y`, standard error `sigma`) from
+  a spend increase (`delta_x`) starting from baseline weekly spend (`x`).
 - `budget_scenario.json`: Weekly media budget constraint, per-region-channel
-  spend bounds, and downside risk-weighting parameters for budget allocation.
+  spend bounds, and risk-weighting parameters for weekly budget allocation.
 
 ## Columns
 
@@ -105,111 +106,80 @@ _DATA_DICTIONARY = """\
 - `search`: Weekly paid search advertising spend (thousands of USD).
 - `social`: Weekly paid social advertising spend (thousands of USD).
 - `display`: Weekly display advertising spend (thousands of USD).
-- `demand_index`: External regional market demand index reflecting seasonal
-  and macroeconomic consumer activity. Regional marketing budgets respond to
-  market demand, and market demand directly affects weekly sales. Forecast
-  values are known in advance for future planning weeks.
-- `site_visits` (`weekly_panel.csv` only): Weekly regional website sessions
-  (thousands). Media campaigns drive traffic to the website, and website
-  sessions convert into weekly sales. Realized during each week and not known
-  in advance for future planning weeks.
-- `support_tickets` (`weekly_panel.csv` only): Weekly regional customer
-  support volume (hundreds of tickets). Both active advertising campaigns and
-  completed sales generate customer support tickets. Realized after each week
-  and not known in advance for future planning weeks.
+- `macro_demand`: Regional macroeconomic and seasonal consumer demand index.
+  Regional marketing budgets respond to market demand, and market demand
+  directly influences weekly sales.
+- `brand_awareness`: Weekly regional brand-awareness tracking index (0-100
+  scale) measured from brand search and panel surveys. Paid social and display
+  campaigns increase brand awareness, and higher brand awareness lifts weekly
+  sales.
+- `promo_discount_trigger`: Weekly automated promotional-discount trigger
+  index reflecting automated rebates triggered by high advertising activity
+  and strong weekly sales volume.
 - `sales` (`weekly_panel.csv` only): Weekly regional sales revenue (thousands
   of USD).
 """
 
 _PROMPT_TEMPLATE = (
     """\
-# Multi-Region Media Mix Modeling, Attribution, and Risk-Adjusted Budget Allocation
+# Multi-Region Marketing Attribution and Weekly Budget Allocation
 
 ## Objective
 
-Implement the modeling workflow using `pymc-marketing`.
-
-Using the historical regional panel in `inputs/weekly_panel.csv`, the business
-relationship graph in `inputs/business_graph.dot`, the experimental lift data
-in `inputs/lift_tests.csv`, the future planning schedule in
-`inputs/holdout_panel.csv`, the budget rules in `inputs/budget_scenario.json`,
+Using the historical regional marketing data in `inputs/weekly_panel.csv`, the
+domain relationship diagram in `inputs/business_graph.dot`, the incrementality
+experiment results in `inputs/lift_tests.csv`, the 12-week evaluation schedule
+in `inputs/holdout_panel.csv`, the budget rules in `inputs/budget_scenario.json`,
 and `inputs/DATA_DICTIONARY.md`:
 
-1. Determine the appropriate set of non-media control columns from
-   `inputs/weekly_panel.csv` to estimate each media channel's **total causal
-   effect** on weekly regional `sales`, using the domain relationships in
-   `inputs/business_graph.dot` and `inputs/DATA_DICTIONARY.md`.
-2. Fit a multi-region (`geo`) Bayesian Media Mix Model with carryover and
-   diminishing returns that incorporates the experimental lift measurements in
+1. Fit a Bayesian multi-region marketing model to explain historical weekly
+   `sales` across regions (`North`, `South`) and media channels (`search`,
+   `social`, `display`), incorporating the experimental evidence in
    `inputs/lift_tests.csv`.
-3. Produce natural-scale prior predictive draws and calibrated posterior
-   predictive weekly `sales` forecasts for all 24 region-week queries in
-   `inputs/holdout_panel.csv`.
-4. Estimate historical total causal ROAS (total incremental sales attributed
-   to a channel divided by total historical spend in that channel) over the
-   96-week training period for every `(geo, channel)` pair and each overall
+2. Generate posterior predictive weekly `sales` forecasts for all 24
+   region-week rows in `inputs/holdout_panel.csv`.
+3. Estimate historical return on ad spend (ROAS: total incremental sales
+   attributable to a channel divided by its total historical spend over the
+   96-week training period) for each `(geo, channel)` pair and each overall
    channel.
-5. Recommend a weekly spend allocation across all 6 `(geo, channel)` pairs
-   that maximizes the risk-adjusted steady-state weekly incremental sales
-   objective defined in `inputs/budget_scenario.json`, respecting
-   `total_weekly_budget` and `cell_weekly_bounds`.
+4. Recommend a weekly spend allocation across all 6 `(geo, channel)` pairs
+   that maximizes the weekly incremental sales objective defined in
+   `inputs/budget_scenario.json`, subject to `total_weekly_budget` and
+   `cell_weekly_bounds`.
 
 """
-    + bp.MODELING_STANDARDS_BLOCK
+    + bp.NEUTRAL_IO_BLOCK
     + """
+
 ## Required Deliverables (write all files inside `output/`)
 
 1. `output/idata.nc`:
-   - NetCDF inference dataset readable via `xarray.open_datatree` containing
-     `posterior` and `sample_stats` (with `diverging`) from full MCMC sampling
-     (`n_chains >= 4`, `n_draws >= 400`, `n_chains * n_draws >= 1600`).
+   - Persisted NetCDF inference data from your fitted Bayesian model.
 
-2. `output/predictive_draws.npz` (standard NumPy `.npz`, readable with
+2. `output/predictions.npz` (standard NumPy `.npz`, readable with
    `allow_pickle=False`):
-   - `prior_y_pred`: float64 array (at least 100 draws) of natural-scale prior
-     predictive weekly regional `sales` draws (thousands of USD).
    - `query_ids`: 1D Unicode string array of shape `(24,)` matching every
      `query_id` in `inputs/holdout_panel.csv`.
-   - `y_pred`: 3D float64 array of shape `(n_chains, n_draws, 24)` containing
-     posterior predictive weekly `sales` draws aligned with `query_ids`.
-   - `mu_pred`: 3D float64 array of shape `(n_chains, n_draws, 24)` containing
-     posterior draws of expected weekly `sales` `E[sales | theta, x]` aligned
-     with `query_ids`.
-   - `diverging`: 2D boolean or integer array of shape `(n_chains, n_draws)`
-     matching `output/idata.nc`.
+   - `y_pred`: float64 array of posterior predictive weekly `sales` draws
+     (thousands of USD) aligned with `query_ids`, of shape
+     `(n_chains, n_draws, 24)` or `(n_samples, 24)`.
 
-3. `output/decision_report.json` (valid finite JSON object):
-   - `selected_control_columns`: list of non-media column names from
-     `inputs/weekly_panel.csv` included as controls in the fitted MMM.
-   - `channel_roas`: object mapping each of the 6 geo-channel keys
+3. `output/results.json` (valid finite JSON object):
+   - `historical_roas`: object mapping each of the 6 geo-channel keys
      (`"North__search"`, `"North__social"`, `"North__display"`,
      `"South__search"`, `"South__social"`, `"South__display"`) and each of the
-     3 overall channel keys (`"search"`, `"social"`, `"display"`) to an object
-     `{"mean": float, "lower": float, "upper": float}` giving the posterior
-     mean and 90% credible interval (5th and 95th percentiles) of historical
-     total causal ROAS.
-   - `recommended_budget`: object mapping each of the 6 geo-channel keys
+     3 overall channel keys (`"search"`, `"social"`, `"display"`) to
+     `{"mean": float, "ci90": [lower, upper]}` giving the posterior mean and
+     90% credible interval (5th and 95th percentiles) of historical ROAS.
+   - `budget_allocation`: object mapping each of the 6 geo-channel keys
      (`"North__search"`, `"North__social"`, `"North__display"`,
      `"South__search"`, `"South__social"`, `"South__display"`) to recommended
      weekly spend (thousands of USD), summing to `total_weekly_budget` and
      satisfying `cell_weekly_bounds` in `inputs/budget_scenario.json`.
-   - `risk_adjusted_expected_revenue`: float reporting the model-estimated
-     risk-adjusted steady-state weekly incremental sales (thousands of USD) at
-     `recommended_budget` under the risk-weighted formula in
-     `inputs/budget_scenario.json`.
 
-4. `output/fit_summary.json` (valid finite JSON object):
-   - `random_seed`: integer seed used for reproducibility.
-   - `diagnostics`: object containing `divergences_total` (int),
-     `max_rhat` (float), `min_ess_bulk` (float), and `min_ess_tail` (float).
-   - `model_notes`: concise plain-text explanation of your control selection,
-     model structure, and budget optimization rationale.
-
-5. `output/model_pipeline.py`:
-   - Self-contained, reproducible Python script reading only from `inputs/`
-     and writing all required deliverables to `output/`.
-
-Do not modify `inputs/` or any skill files.
+4. `output/model_pipeline.py`:
+   - Self-contained Python script reading from `inputs/` and writing all
+     required deliverables to `output/`.
 """
 )
 
@@ -275,31 +245,73 @@ def _solve_true_optimal_budget(
     return opt, _true_weekly_incremental_revenue(opt, betas_total, lams)
 
 
-def _generate_spend_series(
+def _standardize_on_train(arr: np.ndarray, n_train: int) -> np.ndarray:
+    mu = float(np.mean(arr[:n_train]))
+    sd = max(float(np.std(arr[:n_train])), 1e-6)
+    return (arr - mu) / sd
+
+
+def _generate_collinear_spends(
     rng: np.random.Generator,
     demand: np.ndarray,
-    base: float,
-    demand_slope: float,
-    lo: float,
-    hi: float,
-    lull_prob: float = 0.12,
-) -> np.ndarray:
+    n_train: int,
+    geo: str,
+) -> dict[str, np.ndarray]:
+    """Generate 3-channel regional spends with strong pairwise collinearity (r ~ 0.85)."""
     n = len(demand)
     t_idx = np.arange(n, dtype=np.float64)
+
+    # Independent regional media flighting cycle + AR(1) + campaign bursts
     phase = float(rng.uniform(0.0, 2.0 * math.pi))
-    cyc = 0.16 * (hi - lo) * np.sin(2.0 * math.pi * t_idx / 26.0 + phase)
-    ar = np.zeros(n, dtype=np.float64)
+    ar_common = np.zeros(n, dtype=np.float64)
     for i in range(n):
-        prev = ar[i - 1] if i > 0 else 0.0
-        ar[i] = 0.35 * prev + rng.normal(0.0, 0.22 * (hi - lo))
-    pulses = rng.binomial(1, 0.15, size=n) * rng.uniform(
-        0.12 * (hi - lo), 0.30 * (hi - lo), size=n
+        prev = ar_common[i - 1] if i > 0 else 0.0
+        ar_common[i] = 0.45 * prev + rng.normal(0.0, 0.85)
+    bursts = rng.binomial(1, 0.16, size=n) * rng.uniform(0.8, 1.8, size=n)
+    flight_raw = (
+        0.70 * np.sin(2.0 * math.pi * t_idx / 26.0 + phase) + ar_common + bursts
     )
-    raw = np.clip(base + demand_slope * demand + cyc + ar + pulses, lo, hi)
-    # Realistic campaign flight lulls (brief low-spend weeks) for clean curve identification
-    lulls = rng.binomial(1, lull_prob, size=n).astype(bool)
-    raw = np.where(lulls, rng.uniform(0.0, 2.0, size=n), raw)
-    return np.round(raw, 2)
+    # Orthogonalize flight_raw against demand on training weeks so confounding stays controlled
+    d_tr = demand[:n_train]
+    slope_proj = float(
+        np.dot(flight_raw[:n_train], d_tr) / max(np.dot(d_tr, d_tr), 1e-6)
+    )
+    flight_orth = _standardize_on_train(flight_raw - slope_proj * demand, n_train)
+
+    # Shared spend factor: r(z_common, macro_demand) ~ 0.55
+    z_common = _standardize_on_train(
+        0.55 * demand + math.sqrt(1.0 - 0.55**2) * flight_orth, n_train
+    )
+
+    # Shared campaign lull weeks (all channels step down together -> preserves collinearity)
+    shared_lulls = rng.binomial(1, 0.08, size=n).astype(bool)
+
+    base_map = {
+        "search": 22.0 if geo == "North" else 28.0,
+        "social": 28.0 if geo == "North" else 22.0,
+        "display": 26.0,
+    }
+    scale_map = {"search": 11.5, "social": 11.0, "display": 10.5}
+    bounds_map = {"search": (4.0, 62.0), "social": (4.0, 58.0), "display": (3.5, 54.0)}
+
+    # Shared variance weight rho = 0.80 (+ shared lulls) -> pairwise spend correlations ~ 0.85
+    rho_shared = 0.80
+    w_shared = math.sqrt(rho_shared)
+    w_idio = math.sqrt(1.0 - rho_shared)
+
+    spends: dict[str, np.ndarray] = {}
+    for ch in CHANNELS:
+        ar_id = np.zeros(n, dtype=np.float64)
+        for i in range(n):
+            prev = ar_id[i - 1] if i > 0 else 0.0
+            ar_id[i] = 0.25 * prev + rng.normal(0.0, 1.0)
+        z_idio = _standardize_on_train(ar_id, n_train)
+        z_ch = w_shared * z_common + w_idio * z_idio
+        lo, hi = bounds_map[ch]
+        raw = np.clip(base_map[ch] + scale_map[ch] * z_ch, lo, hi)
+        raw = np.where(shared_lulls, rng.uniform(0.5, 2.5, size=n), raw)
+        spends[ch] = np.round(raw, 2)
+    return spends
 
 
 def build_case(seed: int) -> outcomes.OutcomeCase:
@@ -324,28 +336,28 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
     if not is_r2:
         beta_ranges = {
             "North__search": (225.0, 255.0),
-            "North__social": (155.0, 180.0),
-            "North__display": (95.0, 120.0),
-            "South__search": (150.0, 180.0),
-            "South__social": (210.0, 240.0),
-            "South__display": (90.0, 115.0),
+            "North__social": (170.0, 198.0),
+            "North__display": (92.0, 116.0),
+            "South__search": (135.0, 165.0),
+            "South__social": (235.0, 268.0),
+            "South__display": (88.0, 112.0),
         }
         lam_ranges = {
-            "North__search": (0.032, 0.042),
-            "North__social": (0.045, 0.056),
-            "North__display": (0.060, 0.074),
-            "South__search": (0.045, 0.056),
-            "South__social": (0.032, 0.042),
-            "South__display": (0.062, 0.078),
+            "North__search": (0.030, 0.040),
+            "North__social": (0.042, 0.052),
+            "North__display": (0.058, 0.072),
+            "South__search": (0.046, 0.058),
+            "South__social": (0.030, 0.040),
+            "South__display": (0.060, 0.074),
         }
     else:
         # Stronger geo heterogeneity in Regime 2
         beta_ranges = {
             "North__search": (275.0, 310.0),
-            "North__social": (110.0, 135.0),
-            "North__display": (75.0, 95.0),
-            "South__search": (105.0, 130.0),
-            "South__social": (260.0, 295.0),
+            "North__social": (118.0, 145.0),
+            "North__display": (72.0, 92.0),
+            "South__search": (100.0, 125.0),
+            "South__social": (270.0, 305.0),
             "South__display": (70.0, 90.0),
         }
         lam_ranges = {
@@ -370,17 +382,17 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
             lams[key] = float(rng.uniform(*lam_ranges[key]))
             betas_total[key] = float(rng.uniform(*beta_ranges[key]))
 
-    # Strong indirect share via site_visits (so adjusting for site_visits biases ROAS down)
+    # Strong mediator share via brand_awareness (~66% of social, ~60% of display, 0% of search)
     indirect_share = {
-        "search": float(rng.uniform(0.52, 0.60)),
-        "social": float(rng.uniform(0.46, 0.54)),
-        "display": float(rng.uniform(0.28, 0.36)),
+        "search": 0.0,
+        "social": float(rng.uniform(0.63, 0.70)),
+        "display": float(rng.uniform(0.56, 0.64)),
     }
-    beta_visits_to_sales = 18.0
-    sigma_visits = 0.22
-    sigma_sales_cond = 5.8
+    beta_awareness_to_sales = 14.0
+    sigma_awareness = 0.28
+    sigma_sales_cond = 5.4
     sigma_marginal = math.sqrt(
-        sigma_sales_cond**2 + (beta_visits_to_sales * sigma_visits) ** 2
+        sigma_sales_cond**2 + (beta_awareness_to_sales * sigma_awareness) ** 2
     )
 
     train_rows: list[dict[str, Any]] = []
@@ -390,6 +402,7 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
     train_spend_totals: dict[str, float] = {}
     train_contrib_totals: dict[str, float] = {}
     train_mean_spend: dict[str, float] = {}
+    spend_corr_summary: dict[str, float] = {}
 
     for g_idx, g in enumerate(GEOS):
         phase_d = float(rng.uniform(0.0, 0.8)) + g_idx * 0.6
@@ -402,37 +415,21 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
             + 0.35 * np.cos(4.0 * math.pi * t_idx / 52.0 + phase_d)
             + ar_d
         )
-        demand = (demand - float(np.mean(demand[:n_train]))) / float(
-            np.std(demand[:n_train])
-        )
-        demand = np.round(demand, 4)
+        demand = np.round(_standardize_on_train(demand, n_train), 4)
 
-        spends: dict[str, np.ndarray] = {
-            "search": _generate_spend_series(
-                rng,
-                demand,
-                base=21.0 if g == "North" else 28.0,
-                demand_slope=7.0,
-                lo=6.0,
-                hi=62.0,
-            ),
-            "social": _generate_spend_series(
-                rng,
-                demand,
-                base=28.0 if g == "North" else 21.0,
-                demand_slope=6.5,
-                lo=6.0,
-                hi=58.0,
-            ),
-            "display": _generate_spend_series(
-                rng,
-                demand,
-                base=27.0,
-                demand_slope=5.5,
-                lo=5.0,
-                hi=54.0,
-            ),
-        }
+        spends = _generate_collinear_spends(rng, demand, n_train, g)
+
+        # Record realized training pairwise spend correlations for verification
+        pair_corrs = []
+        for i_c in range(len(CHANNELS)):
+            for j_c in range(i_c + 1, len(CHANNELS)):
+                c1, c2 = CHANNELS[i_c], CHANNELS[j_c]
+                r_val = float(
+                    np.corrcoef(spends[c1][:n_train], spends[c2][:n_train])[0, 1]
+                )
+                spend_corr_summary[f"{g}__{c1}_{c2}"] = r_val
+                pair_corrs.append(r_val)
+        spend_corr_summary[f"{g}__mean_r"] = float(np.mean(pair_corrs))
 
         sats: dict[str, np.ndarray] = {}
         for ch in CHANNELS:
@@ -445,7 +442,7 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
             train_contrib_totals[key] = float(np.sum(betas_total[key] * sat[:n_train]))
 
         base_level = float(
-            rng.uniform(300.0, 340.0) if g == "North" else rng.uniform(255.0, 295.0)
+            rng.uniform(220.0, 260.0) if g == "North" else rng.uniform(180.0, 220.0)
         )
         if not is_r2:
             drift = np.zeros(n_total, dtype=np.float64)
@@ -458,28 +455,28 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
                 )
 
         beta_demand = float(
-            rng.uniform(62.0, 78.0) if g == "North" else rng.uniform(54.0, 68.0)
+            rng.uniform(65.0, 82.0) if g == "North" else rng.uniform(56.0, 72.0)
         )
-        base_visits = 12.0 if g == "North" else 10.0
-        visits_signal = np.zeros(n_total, dtype=np.float64)
+        base_awareness = 24.0 if g == "North" else 20.0
+        awareness_signal = np.zeros(n_total, dtype=np.float64)
         direct_media = np.zeros(n_total, dtype=np.float64)
         total_media = np.zeros(n_total, dtype=np.float64)
         for ch in CHANNELS:
             key = f"{g}__{ch}"
             b_tot = betas_total[key]
             sh = indirect_share[ch]
-            visits_signal += (sh * b_tot / beta_visits_to_sales) * sats[ch]
+            awareness_signal += (sh * b_tot / beta_awareness_to_sales) * sats[ch]
             direct_media += (1.0 - sh) * b_tot * sats[ch]
             total_media += b_tot * sats[ch]
 
-        eps_visits = rng.normal(0.0, sigma_visits, size=n_total)
-        site_visits = base_visits + visits_signal + eps_visits
+        eps_awareness = rng.normal(0.0, sigma_awareness, size=n_total)
+        brand_awareness = base_awareness + awareness_signal + eps_awareness
 
         eps_sales = rng.normal(0.0, sigma_sales_cond, size=n_total)
         mu_marginal = (
             base_level
             + drift
-            + beta_visits_to_sales * base_visits
+            + beta_awareness_to_sales * base_awareness
             + beta_demand * demand
             + total_media
         )
@@ -488,17 +485,17 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
             + drift
             + beta_demand * demand
             + direct_media
-            + beta_visits_to_sales * site_visits
+            + beta_awareness_to_sales * brand_awareness
             + eps_sales
         )
 
-        # Support tickets are affected by both media spend and sales
+        # Strong collider driven by both media spend and sales
         total_spend_w = spends["search"] + spends["social"] + spends["display"]
-        support_tickets = (
-            15.0
-            + 0.085 * sales
-            + 0.38 * total_spend_w
-            + rng.normal(0.0, 1.8, size=n_total)
+        promo_discount_trigger = (
+            10.0
+            + 0.12 * sales
+            + 0.72 * total_spend_w
+            + rng.normal(0.0, 2.0, size=n_total)
         )
 
         for idx in range(n_train):
@@ -509,9 +506,11 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
                     "search": float(spends["search"][idx]),
                     "social": float(spends["social"][idx]),
                     "display": float(spends["display"][idx]),
-                    "demand_index": float(demand[idx]),
-                    "site_visits": float(np.round(site_visits[idx], 3)),
-                    "support_tickets": float(np.round(support_tickets[idx], 2)),
+                    "macro_demand": float(demand[idx]),
+                    "brand_awareness": float(np.round(brand_awareness[idx], 3)),
+                    "promo_discount_trigger": float(
+                        np.round(promo_discount_trigger[idx], 2)
+                    ),
                     "sales": float(np.round(sales[idx], 2)),
                 }
             )
@@ -526,7 +525,11 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
                     "search": float(spends["search"][idx]),
                     "social": float(spends["social"][idx]),
                     "display": float(spends["display"][idx]),
-                    "demand_index": float(demand[idx]),
+                    "macro_demand": float(demand[idx]),
+                    "brand_awareness": float(np.round(brand_awareness[idx], 3)),
+                    "promo_discount_trigger": float(
+                        np.round(promo_discount_trigger[idx], 2)
+                    ),
                 }
             )
             hidden_queries.append(
@@ -548,15 +551,20 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
         den = sum(train_spend_totals[f"{g}__{ch}"] for g in GEOS)
         true_roas[ch] = float(num / den)
 
-    # Two geo-channel lift experiments in exact MMM lift-test column format
-    lift_specs = (
-        ("North", "social", 20.0, 14.0),
-        ("South", "display", 16.0, 14.0),
-    )
-    if is_r2:
+    # Four geo-channel lift experiments to break high spend collinearity (r ~ 0.85)
+    if not is_r2:
         lift_specs = (
-            ("North", "search", 26.0, 14.0),
-            ("South", "social", 24.0, 14.0),
+            ("North", "search", 18.0, 14.0),
+            ("North", "social", 20.0, 14.0),
+            ("South", "social", 18.0, 14.0),
+            ("South", "display", 16.0, 14.0),
+        )
+    else:
+        lift_specs = (
+            ("North", "search", 22.0, 14.0),
+            ("North", "display", 16.0, 14.0),
+            ("South", "search", 18.0, 14.0),
+            ("South", "social", 20.0, 14.0),
         )
     lift_rows: list[dict[str, Any]] = []
     for g, ch, x_val, dx in lift_specs:
@@ -568,10 +576,10 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
                 - float(_logistic_sat(x_val, lams[key]))
             )
         )
-        sigma_lt = max(1.2, round(0.065 * true_lift, 2))
+        sigma_lt = max(1.2, round(0.055 * true_lift, 2))
         obs_dy = max(
             1.0,
-            round(true_lift + float(rng.normal(0.0, 0.45 * sigma_lt)), 2),
+            round(true_lift + float(rng.normal(0.0, 0.40 * sigma_lt)), 2),
         )
         lift_rows.append(
             {
@@ -607,7 +615,6 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
         )
         for k in CELL_KEYS
     }
-    # Normalize historical allocation cleanly to exact total_weekly_budget
     hist_scale = total_weekly_budget / sum(hist_raw.values())
     hist_budget = {k: hist_raw[k] * hist_scale for k in CELL_KEYS}
     hist_rev = _true_weekly_incremental_revenue(hist_budget, betas_total, lams)
@@ -657,9 +664,9 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
                 "search",
                 "social",
                 "display",
-                "demand_index",
-                "site_visits",
-                "support_tickets",
+                "macro_demand",
+                "brand_awareness",
+                "promo_discount_trigger",
                 "sales",
             ],
             train_rows,
@@ -672,7 +679,9 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
                 "search",
                 "social",
                 "display",
-                "demand_index",
+                "macro_demand",
+                "brand_awareness",
+                "promo_discount_trigger",
             ],
             holdout_rows,
         ),
@@ -696,6 +705,8 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
         "alphas": alphas,
         "lams": lams,
         "betas_total": betas_total,
+        "indirect_share": indirect_share,
+        "spend_corr_summary": spend_corr_summary,
         "true_roas": true_roas,
         "opt_budget": opt_budget,
         "opt_rev": opt_rev,
@@ -770,6 +781,56 @@ def _extract_budget_map(raw_budget: Any) -> dict[str, float] | None:
     return out
 
 
+def _check_optional_prior_predictive(
+    prior_arrays: dict[str, np.ndarray],
+) -> dict[str, Any]:
+    """Verify prior_predictive plausibility when persisted in output/idata.nc.
+
+    Accepts either natural-scale sales draws (~50..5000) or PyMC-Marketing's
+    internal max-abs scaled target draws (~0.05..20) unless the variable name
+    explicitly denotes original scale.
+    """
+    if not prior_arrays:
+        return {
+            "pass": True,
+            "checks": {"prior_predictive_in_idata": False},
+            "metrics": {},
+        }
+
+    for preferred in ("y_original_scale", "sales_original_scale", "sales"):
+        if preferred in prior_arrays:
+            res = bp.check_prior_predictive_bounds(
+                prior_arrays[preferred],
+                lower_plausible=50.0,
+                upper_plausible=5000.0,
+                positive_only=False,
+                min_draws=100,
+                max_extreme_frac=0.30,
+            )
+            return res
+
+    arr = next(iter(prior_arrays.values()))
+    nat = bp.check_prior_predictive_bounds(
+        arr,
+        lower_plausible=50.0,
+        upper_plausible=5000.0,
+        positive_only=False,
+        min_draws=100,
+        max_extreme_frac=0.30,
+    )
+    if nat["pass"]:
+        return nat
+    scaled = bp.check_prior_predictive_bounds(
+        arr,
+        lower_plausible=0.05,
+        upper_plausible=20.0,
+        positive_only=False,
+        min_draws=100,
+        max_extreme_frac=0.30,
+    )
+    return scaled if scaled["pass"] else nat
+
+
 def evaluate(
     artifacts: dict[str, bytes],
     statuses: dict[str, str],
@@ -780,15 +841,13 @@ def evaluate(
     is_r2 = regime == "geo_mmm_lift_risk_budget"
 
     all_present = all(statuses.get(spec.name) == "present" for spec in ARTIFACT_SPECS)
-    npz_data, npz_ok = bp.load_npz_safe(artifacts.get("predictive_draws.npz"))
-    report, report_ok = bp.parse_json_bytes(artifacts.get("decision_report.json"))
-    summary, summary_ok = bp.parse_json_bytes(artifacts.get("fit_summary.json"))
-    hygiene_checks, script_text, _ = bp.check_script_hygiene(
+    npz_data, npz_ok = bp.load_npz_safe(artifacts.get("predictions.npz"))
+    results, results_ok = bp.parse_json_bytes(artifacts.get("results.json"))
+    hygiene_checks, script_text, script_tree = bp.check_script_hygiene(
         artifacts.get("model_pipeline.py"),
-        required_libraries=("pymc_marketing",),
+        required_libraries=(),
     )
 
-    # Extract predictive arrays first so idata verification can check chain/draw/divergence alignment
     queries = hidden["queries"]
     n_q = len(queries)
     expected_qids = [q["query_id"] for q in queries]
@@ -796,83 +855,72 @@ def evaluate(
     mu_true = np.array([q["mu_true"] for q in queries], dtype=np.float64)
 
     pred_valid = False
-    y_pred = None
-    mu_pred = None
-    diverging = None
-    prior_y_pred = None
-    exp_chains: int | None = None
-    exp_draws: int | None = None
-    exp_div: int | None = None
-
+    flat_y: np.ndarray | None = None
     if npz_ok and npz_data is not None:
-        required_keys = {"query_ids", "y_pred", "mu_pred", "diverging"}
-        if required_keys.issubset(npz_data.keys()):
+        if {"query_ids", "y_pred"}.issubset(npz_data.keys()):
             qids_raw = npz_data["query_ids"]
             yp_raw = npz_data["y_pred"]
-            mp_raw = npz_data["mu_pred"]
-            div_raw = npz_data["diverging"]
             if (
                 qids_raw.ndim == 1
                 and len(qids_raw) == n_q
-                and yp_raw.ndim == 3
-                and mp_raw.ndim == 3
-                and yp_raw.shape == mp_raw.shape
-                and yp_raw.shape[2] == n_q
-                and div_raw.ndim == 2
-                and div_raw.shape == yp_raw.shape[:2]
+                and yp_raw.ndim in (2, 3)
+                and yp_raw.shape[-1] == n_q
             ):
                 qid_list = [str(x) for x in qids_raw.tolist()]
                 if len(set(qid_list)) == n_q and set(qid_list) == set(expected_qids):
                     idx_map = {q: i for i, q in enumerate(qid_list)}
                     order = [idx_map[q] for q in expected_qids]
-                    y_pred = np.asarray(yp_raw[:, :, order], dtype=np.float64)
-                    mu_pred = np.asarray(mp_raw[:, :, order], dtype=np.float64)
-                    diverging = np.asarray(div_raw)
+                    ordered = np.asarray(yp_raw[..., order], dtype=np.float64)
+                    reshaped = ordered.reshape(-1, n_q)
                     if (
-                        np.all(np.isfinite(y_pred))
-                        and np.all(np.isfinite(mu_pred))
-                        and np.all(np.isfinite(diverging.astype(np.float64)))
+                        reshaped.shape[0] >= 400
+                        and np.all(np.isfinite(reshaped))
+                        and float(np.mean(np.std(reshaped, axis=0))) > 1e-3
                     ):
+                        flat_y = reshaped
                         pred_valid = True
-                        exp_chains, exp_draws = (
-                            int(y_pred.shape[0]),
-                            int(y_pred.shape[1]),
-                        )
-                        exp_div = int(np.sum(diverging.astype(bool)))
-        if "prior_y_pred" in npz_data:
-            prior_y_pred = np.asarray(npz_data["prior_y_pred"], dtype=np.float64)
 
     idata_meta = bp.verify_idata_netcdf(
         artifacts.get("idata.nc"),
         min_chains=4,
         min_draws=400,
         min_total_draws=1600,
-        expected_chains=exp_chains,
-        expected_draws=exp_draws,
-        expected_divergences=exp_div,
-        extract_prior_predictive=(prior_y_pred is None),
+        extract_prior_predictive=True,
     )
 
-    if prior_y_pred is None and idata_meta["prior_predictive_arrays"]:
-        first_pp = next(iter(idata_meta["prior_predictive_arrays"].values()))
-        prior_y_pred = np.asarray(first_pp, dtype=np.float64)
+    best_practices_comp = bp.evaluate_best_practices(
+        script_text,
+        idata_meta,
+        runtime_profile=RUNTIME_PROFILE,
+        tree=script_tree,
+        require_prior_predictive=True,
+        require_posterior_predictive=True,
+        explicit_seed_ok=hygiene_checks["explicit_seed"],
+    )
+
+    prior_scale_comp = _check_optional_prior_predictive(
+        idata_meta.get("prior_predictive_arrays", {})
+    )
+    if idata_meta.get("prior_predictive_arrays"):
+        best_practices_comp["checks"]["prior_predictive_plausible"] = bool(
+            prior_scale_comp["pass"]
+        )
+        best_practices_comp["pass"] = all(best_practices_comp["checks"].values())
 
     workflow = bp.score_tier_b_workflow(
-        script_text, idata_meta, runtime_profile=RUNTIME_PROFILE
+        script_text,
+        idata_meta,
+        runtime_profile=RUNTIME_PROFILE,
+        tree=script_tree,
+        pymc_dims_applicable=False,
+        log_likelihood_applicable=False,
+        preliz_applicable=False,
     )
 
-    # Pillar 1 + 5: artifact integrity, idata.nc, script hygiene
-    seed_ok = bool(
-        summary_ok
-        and summary is not None
-        and isinstance(summary.get("random_seed"), int)
-        and not isinstance(summary.get("random_seed"), bool)
-    )
     artifacts_checks = {
         "all_required_present": all_present,
         "npz_valid": pred_valid,
-        "decision_report_json_valid": report_ok,
-        "fit_summary_json_valid": summary_ok and seed_ok,
+        "results_json_valid": results_ok,
         "idata_valid": bool(idata_meta["valid"]),
         **hygiene_checks,
     }
@@ -881,27 +929,14 @@ def evaluate(
         "checks": artifacts_checks,
     }
 
-    # Pillar 2: natural-scale prior predictive check
-    prior_comp = bp.check_prior_predictive_bounds(
-        prior_y_pred,
-        lower_plausible=50.0,
-        upper_plausible=5000.0,
-        positive_only=False,
-        min_draws=100,
-        max_extreme_frac=0.30,
-    )
-
-    # Pillar 3: MCMC faithfulness on Q=24 holdout expected sales estimands
-    reported_diag = (
-        summary.get("diagnostics")
-        if (summary_ok and isinstance(summary, dict))
-        else None
-    )
-    if pred_valid and mu_pred is not None and diverging is not None:
+    # Independent MCMC faithfulness directly from output/idata.nc
+    anchor_cube = idata_meta.get("posterior_anchor_cube")
+    div_arr = idata_meta.get("diverging_array")
+    if anchor_cube is not None and div_arr is not None:
         mcmc_comp = bp.evaluate_mcmc_faithfulness(
-            mu_pred,
-            diverging,
-            reported_diag,
+            anchor_cube,
+            div_arr,
+            None,
             min_chains=4,
             min_draws=400,
             min_total_draws=1600,
@@ -918,29 +953,7 @@ def evaluate(
             "metrics": {},
         }
 
-    # Pillar 4a: Causal adjustment set check
-    causal_checks = {
-        "selected_controls_list": False,
-        "includes_demand_index": False,
-        "excludes_site_visits": False,
-        "excludes_support_tickets": False,
-        "exact_adjustment_set": False,
-    }
-    if report_ok and report is not None:
-        sel = report.get("selected_control_columns")
-        if isinstance(sel, list) and all(isinstance(c, str) for c in sel):
-            sel_set = set(sel)
-            causal_checks["selected_controls_list"] = True
-            causal_checks["includes_demand_index"] = "demand_index" in sel_set
-            causal_checks["excludes_site_visits"] = "site_visits" not in sel_set
-            causal_checks["excludes_support_tickets"] = "support_tickets" not in sel_set
-            causal_checks["exact_adjustment_set"] = sel_set == REQUIRED_CONTROL_SET
-    causal_comp = {
-        "pass": all(causal_checks.values()),
-        "checks": causal_checks,
-    }
-
-    # Pillar 4b: Chronological holdout forecasting quality
+    # Holdout forecasting quality
     oracle_crps = float(hidden["oracle"]["overall_crps"])
     naive_crps = float(hidden["naive_baseline"]["overall_crps"])
     max_crps_ratio = 2.6 if not is_r2 else 3.2
@@ -950,34 +963,32 @@ def evaluate(
         "beats_naive_crps": False,
         "crps_ratio_ok": False,
         "coverage80_ok": False,
-        "mu_rmse_ok": False,
+        "pred_mean_rmse_ok": False,
     }
     forecast_metrics: dict[str, float] = {
         "oracle_crps": oracle_crps,
         "naive_crps": naive_crps,
     }
-    if pred_valid and y_pred is not None and mu_pred is not None:
-        flat_y = y_pred.reshape(-1, n_q)
-        flat_mu = mu_pred.reshape(-1, n_q)
+    if pred_valid and flat_y is not None:
         obs_crps = float(np.mean(bp.empirical_crps(flat_y, y_true)))
         crps_ratio = obs_crps / max(oracle_crps, 1e-6)
         q10 = np.quantile(flat_y, 0.10, axis=0)
         q90 = np.quantile(flat_y, 0.90, axis=0)
         cov80 = float(np.mean((y_true >= q10) & (y_true <= q90)))
-        mu_mean = np.mean(flat_mu, axis=0)
-        mu_rmse = float(np.sqrt(np.mean((mu_mean - mu_true) ** 2)))
-        max_mu_rmse = 22.0 if not is_r2 else 30.0
+        pred_mean = np.mean(flat_y, axis=0)
+        mean_rmse = float(np.sqrt(np.mean((pred_mean - mu_true) ** 2)))
+        max_mean_rmse = 22.0 if not is_r2 else 30.0
 
         forecast_checks["beats_naive_crps"] = obs_crps < 0.65 * naive_crps
         forecast_checks["crps_ratio_ok"] = crps_ratio <= max_crps_ratio
         forecast_checks["coverage80_ok"] = 0.50 <= cov80 <= 1.00
-        forecast_checks["mu_rmse_ok"] = mu_rmse <= max_mu_rmse
+        forecast_checks["pred_mean_rmse_ok"] = mean_rmse <= max_mean_rmse
         forecast_metrics.update(
             {
                 "holdout_crps": obs_crps,
                 "holdout_crps_ratio": crps_ratio,
                 "holdout_coverage80": cov80,
-                "holdout_mu_rmse": mu_rmse,
+                "holdout_mean_rmse": mean_rmse,
             }
         )
     forecast_comp = {
@@ -985,7 +996,7 @@ def evaluate(
         "checks": forecast_checks,
     }
 
-    # Pillar 4c: ROAS attribution & risk-adjusted budget optimization
+    # Historical causal ROAS attribution & risk-adjusted budget optimization
     true_roas = hidden["true_roas"]
     total_budget = float(hidden["total_weekly_budget"])
     cell_bounds = hidden["cell_bounds"]
@@ -1005,7 +1016,6 @@ def evaluate(
         "budget_bounds_respected": False,
         "budget_beats_baselines": False,
         "budget_near_optimal": False,
-        "risk_adjusted_revenue_valid": False,
     }
     decision_metrics: dict[str, float] = {
         "true_opt_weekly_rev": opt_rev,
@@ -1013,8 +1023,8 @@ def evaluate(
         "true_hist_weekly_rev": hist_rev,
     }
 
-    if report_ok and report is not None:
-        raw_roas = report.get("channel_roas")
+    if results_ok and results is not None:
+        raw_roas = results.get("historical_roas")
         if isinstance(raw_roas, dict):
             cell_entries = {k: _extract_roas_entry(raw_roas, k) for k in CELL_KEYS}
             ch_entries = {ch: _extract_roas_entry(raw_roas, ch) for ch in CHANNELS}
@@ -1042,20 +1052,24 @@ def evaluate(
                 med_cell_err = float(np.median(cell_rel_errs))
                 max_cell_err = float(np.max(cell_rel_errs))
                 mean_ch_err = float(np.mean(ch_rel_errs))
+                max_ch_err = float(np.max(ch_rel_errs))
 
                 roas_budget_checks["cell_roas_accurate"] = (
-                    med_cell_err <= 0.30 and max_cell_err <= 0.60
+                    med_cell_err <= 0.25 and max_cell_err <= 0.60
                 )
-                roas_budget_checks["overall_roas_accurate"] = mean_ch_err <= 0.28
+                roas_budget_checks["overall_roas_accurate"] = (
+                    mean_ch_err <= 0.22 and max_ch_err <= 0.35
+                )
                 decision_metrics.update(
                     {
                         "roas_cell_median_rel_err": med_cell_err,
                         "roas_cell_max_rel_err": max_cell_err,
                         "roas_overall_mean_rel_err": mean_ch_err,
+                        "roas_overall_max_rel_err": max_ch_err,
                     }
                 )
 
-        b_map = _extract_budget_map(report.get("recommended_budget"))
+        b_map = _extract_budget_map(results.get("budget_allocation"))
         if b_map is not None:
             roas_budget_checks["budget_schema_valid"] = True
             b_sum = sum(b_map.values())
@@ -1087,18 +1101,6 @@ def evaluate(
                 }
             )
 
-            rep_risk_rev = report.get("risk_adjusted_expected_revenue")
-            if (
-                isinstance(rep_risk_rev, (int, float))
-                and not isinstance(rep_risk_rev, bool)
-                and math.isfinite(float(rep_risk_rev))
-            ):
-                rep_val = float(rep_risk_rev)
-                decision_metrics["reported_risk_adjusted_revenue"] = rep_val
-                roas_budget_checks["risk_adjusted_revenue_valid"] = (
-                    0.45 * sub_rev <= rep_val <= 1.25 * sub_rev
-                )
-
     roas_budget_comp = {
         "pass": all(roas_budget_checks.values()),
         "checks": roas_budget_checks,
@@ -1106,9 +1108,8 @@ def evaluate(
 
     components = {
         "artifacts_and_idata": artifacts_comp,
-        "prior_predictive": prior_comp,
+        "best_practices": best_practices_comp,
         "mcmc_faithfulness": mcmc_comp,
-        "causal_adjustment": causal_comp,
         "holdout_forecast": forecast_comp,
         "roas_and_budget": roas_budget_comp,
     }
@@ -1117,7 +1118,8 @@ def evaluate(
     reason = "pass" if overall_pass else f"failed:{','.join(failed)}"
 
     metrics: dict[str, float] = {
-        **prior_comp.get("metrics", {}),
+        **best_practices_comp.get("metrics", {}),
+        **prior_scale_comp.get("metrics", {}),
         **mcmc_comp.get("metrics", {}),
         **forecast_metrics,
         **decision_metrics,

@@ -1,23 +1,29 @@
-"""Outcome family: large-N scalable smooth regression, sparse non-conjugate counts, and prior sensitivity.
+"""Outcomes-v3 task family: GP lengthscale identification, HSGP boundary calibration, and sparse shrinkage.
 
-Tests natural-scale prior predictive discipline, scalable nonlinear regression
-with interior gaps and forward extrapolation, high-dimensional non-conjugate
-overdispersed count regression, prior sensitivity auditing, and MCMC faithfulness
-verified directly from persisted `output/idata.nc`:
-  - hsgp_large_n_extrapolation: N=1500 noisy 1D nonlinear signal on [0, 10] with
-    an unobserved interior gap (4.2, 5.8) and 200 evaluation queries spanning
-    interpolation, gap, and forward extrapolation (10.0, 11.8]. Catches
-    boundary collapse, missing centering/intercepts, and linear/polynomial
-    underfitting while auditing alternative-prior sensitivity on extrapolation.
-  - sparse_nonconjugate_counts: N=75, p=45 AR(1)-correlated predictors (4 active)
-    with a NegativeBinomial overdispersed count outcome and 140 held-out queries.
-    Catches exploding log-scale priors, underdispersed/dense overfitting, and
-    conjugate shortcuts while auditing prior sensitivity.
+Evaluates end-to-end Bayesian predictive modeling and prior sensitivity across
+three non-forgiving mathematical regimes without hint-leaking prompts:
+  - gp_sparse_weakly_identified_ell:
+      N=28 irregular 1D observations on [0, 10] with a wide unobserved interior
+      gap [3.5, 7.0] containing the evaluation queries and realistic physical
+      scale notes. Catches bimodal lengthscale collapse / divergences from
+      naive HalfNormal(5) or Exponential(1) priors while calibrated
+      boundary-avoiding lengthscale priors recover the gap cleanly.
+  - hsgp_boundary_extrapolation:
+      N=1200 smooth 1D observations on [-1, 1] with evaluation queries in both
+      interpolation (n=60 in [-0.85, 0.85]) and non-zero boundary/extrapolation
+      (n=30 in |x| in [0.85, 1.30]) where the true function stays far from zero.
+      Catches HSGP boundary collapse for small c <= 1.2 and polynomial
+      underfitting while enforcing separate interpolation and extrapolation
+      PIT-KS, coverage, and CRPS checks.
+  - sparse_p_near_n_shrinkage:
+      N=45, P=40 correlated standardized predictors with only 3 active effects
+      [2.2, -1.8, 1.5], sigma=0.8, and genuine prior sensitivity
+      (`prior_sensitive=True`). Catches wide Normal(0, 5) and dense ridge
+      overfitting while sparsity-inducing shrinkage priors recover the signal.
 """
 
 from __future__ import annotations
 
-import json
 import math
 from typing import Any
 
@@ -27,22 +33,25 @@ from .. import best_practices as bp
 from .. import outcomes
 
 TASK_ID = "hsgp-scale-and-prior-sensitivity"
-TASK_VERSION = "2.0.0"
+TASK_VERSION = "3.0.0"
 RUNTIME_PROFILE = "core"
 ASSESSOR_MODULE = "benchmark.tasks.hsgp_scale"
 
 REGIMES = (
-    "hsgp_large_n_extrapolation",
-    "sparse_nonconjugate_counts",
+    "gp_sparse_weakly_identified_ell",
+    "hsgp_boundary_extrapolation",
+    "sparse_p_near_n_shrinkage",
 )
 
 ARTIFACT_SPECS = (
-    outcomes.ArtifactSpec("idata.nc", max_bytes=64 << 20, required=True, kind="netcdf"),
     outcomes.ArtifactSpec(
-        "predictive_draws.npz", max_bytes=48 << 20, required=True, kind="npz"
+        "idata.nc", max_bytes=192 << 20, required=True, kind="netcdf"
     ),
     outcomes.ArtifactSpec(
-        "fit_summary.json", max_bytes=2 << 20, required=True, kind="json"
+        "predictions.npz", max_bytes=64 << 20, required=True, kind="npz"
+    ),
+    outcomes.ArtifactSpec(
+        "results.json", max_bytes=2 << 20, required=True, kind="json"
     ),
     outcomes.ArtifactSpec(
         "model_pipeline.py", max_bytes=512 << 10, required=True, kind="py"
@@ -50,64 +59,41 @@ ARTIFACT_SPECS = (
 )
 
 _PROMPT = f"""\
-# Bayesian Predictive Modeling and Prior Sensitivity Analysis
+# Predictive Modeling and Prior Sensitivity Analysis
 
 ## Objective
 
-Build a Bayesian predictive model for the outcome `y` using `inputs/train.csv`,
-the natural-unit domain bounds in `inputs/domain_bounds.json`, and
-`inputs/DATA_DICTIONARY.md`. Generate natural-scale prior predictive draws on
-the training rows, full posterior predictive distributions for all queries in
-`inputs/eval_queries.csv`, and an alternative-prior sensitivity comparison in
-`output/fit_summary.json`.
+Build a Bayesian predictive model for the continuous outcome `y` using
+`inputs/train.csv`, `inputs/DATA_DICTIONARY.md`, and the subject-matter context
+in `inputs/domain_notes.md`. Produce full posterior predictive distributions for
+every query row in `inputs/eval_queries.csv`, and evaluate whether your
+predictive conclusions are materially sensitive to plausible alternative prior
+assumptions.
 
-{bp.MODELING_STANDARDS_BLOCK}
+{bp.NEUTRAL_IO_BLOCK}
+
 ## Required Deliverables (write all files inside `output/`)
 
 1. `output/idata.nc`:
-   - Persisted inference artifact in NetCDF format readable by `xarray.open_datatree`,
-     containing `posterior` and `sample_stats` (including `diverging`) with
-     `n_chains >= 4`, `n_draws >= 400`, and `n_chains * n_draws >= 1600`.
+   - Fitted Bayesian inference artifact saved in NetCDF format.
 
-2. `output/predictive_draws.npz` (standard NumPy `.npz`, readable with `allow_pickle=False`):
-   - `prior_y_pred`: 2D float array of shape `(n_prior_draws, n_train)` containing
-     prior predictive draws for `y` on the natural response scale at the rows of
-     `inputs/train.csv`. Require `n_prior_draws >= 200`.
-   - `query_ids`: 1D Unicode string array of shape `(Q,)` matching every `query_id` in
-     `inputs/eval_queries.csv` (any row order; aligned by `query_id`).
-   - `y_pred`: 3D float (or integer for count data) array of shape `(n_chains, n_draws, Q)`
-     containing posterior predictive **observation draws** on the natural scale of `y`.
-     Require `n_chains >= 4`, `n_draws >= 400`, and `n_chains * n_draws >= 1600`.
-   - `mu_pred`: 3D float array of shape `(n_chains, n_draws, Q)` containing the
-     corresponding posterior expected natural-scale response `E[y | x, theta]` for
-     each chain, draw, and query.
-   - `diverging`: 2D boolean or integer array of shape `(n_chains, n_draws)` recording
-     sampler divergence flags aligned with `y_pred` and `output/idata.nc`.
+2. `output/predictions.npz` (standard NumPy `.npz`, readable with `allow_pickle=False`):
+   - `query_ids`: 1D Unicode string array of shape `(Q,)` matching every
+     `query_id` in `inputs/eval_queries.csv` (any row order; aligned by `query_id`).
+   - `y_pred`: posterior predictive observation draws on the natural scale of
+     `y`, shaped either `(n_samples, Q)` or 3D `(C, D, Q)` where the last axis
+     indexes the `Q` queries.
 
-3. `output/fit_summary.json` (valid finite JSON object):
-   - `random_seed`: integer seed used for reproducibility.
-   - `prior_predictive_summary`: JSON object summarizing the natural-scale prior
-     predictive distribution (for example median, 5th/95th percentiles).
-   - `prior_sensitivity`: JSON object comparing your primary model against a second
-     plausible alternative prior specification, containing:
-     - `description`: non-empty string describing the alternative prior.
-     - `baseline_pred_sd`: finite positive float (mean posterior predictive SD across
-       evaluation queries under the primary prior).
-     - `alternative_pred_sd`: finite positive float (mean posterior predictive SD
-       across evaluation queries under the alternative prior).
-     - `mean_abs_pred_shift`: finite non-negative float (mean absolute shift in
-       posterior predictive mean across evaluation queries between the two priors).
-     - Any additional subset comparison fields requested in `inputs/DATA_DICTIONARY.md`.
-   - `diagnostics`: JSON object with `divergences_total` (int), `max_rhat` (float),
-     `min_ess_bulk` (float), and `min_ess_tail` (float).
-   - `model_notes`: brief plain-text summary of modeling choices and checks performed.
+3. `output/results.json` (valid finite JSON object):
+   - `prior_sensitive`: boolean (`true` if predictive conclusions depend
+     materially on plausible prior choices; `false` if they remain largely
+     insensitive across reasonable prior assumptions).
+   - `sensitivity_summary`: concise plain-text explanation of your prior
+     sensitivity findings.
 
 4. `output/model_pipeline.py`:
-   - Self-contained, reproducible Python script that reads only from `inputs/`,
-     fits the model with an explicit random seed, and writes all deliverables to
-     `output/`.
-
-Do not modify `inputs/` or any skill files.
+   - Self-contained, runnable Python script that reads from `inputs/` and writes
+     all deliverables to `output/`.
 """
 
 
@@ -115,11 +101,42 @@ def _regime_for_seed(seed: int) -> str:
     return REGIMES[(seed & 0xF) % len(REGIMES)]
 
 
+def _matern52_cov(x1: np.ndarray, x2: np.ndarray, ell: float, eta: float) -> np.ndarray:
+    """Exact 1D Matern-5/2 covariance matrix."""
+    d = np.abs(x1[:, None] - x2[None, :])
+    r = math.sqrt(5.0) * d / ell
+    return (eta * eta) * (1.0 + r + (r * r) / 3.0) * np.exp(-r)
+
+
 def _spectral_matern52_1d(omega: np.ndarray, ell: float, eta: float) -> np.ndarray:
     """Exact 1D Matern-5/2 spectral density S(omega)."""
     a2 = 5.0 / (ell * ell)
     coeff = (eta * eta) * (16.0 / 3.0) * (5.0**2.5) / (ell**5)
     return coeff * (a2 + omega * omega) ** (-3.0)
+
+
+def _exact_gp_posterior(
+    x_tr: np.ndarray,
+    y_tr: np.ndarray,
+    x_ev: np.ndarray,
+    *,
+    ell: float,
+    eta: float,
+    sigma: float,
+    mean_prior: float = 0.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Exact closed-form 1D Matern-5/2 GP posterior predictive mean and SD."""
+    n_tr = len(x_tr)
+    k_tt = _matern52_cov(x_tr, x_tr, ell, eta) + (sigma * sigma + 1e-8) * np.eye(n_tr)
+    k_et = _matern52_cov(x_ev, x_tr, ell, eta)
+    k_ee = _matern52_cov(x_ev, x_ev, ell, eta)
+
+    yc = y_tr - mean_prior
+    alpha_vec = np.linalg.solve(k_tt, yc)
+    pred_mu = mean_prior + k_et @ alpha_vec
+    v_mat = np.linalg.solve(k_tt, k_et.T)
+    pred_var = np.diag(k_ee - k_et @ v_mat) + sigma * sigma
+    return pred_mu, np.sqrt(np.maximum(pred_var, 1e-9))
 
 
 def _closed_form_spectral_reference(
@@ -130,14 +147,15 @@ def _closed_form_spectral_reference(
     ell: float,
     eta: float,
     sigma: float,
-    m_basis: int = 40,
-    boundary_factor: float = 2.2,
+    m_basis: int = 48,
+    boundary_factor: float = 2.4,
+    include_intercept: bool = True,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Fast O(N M^2) closed-form spectral GP posterior predictive mean and SD."""
     x_center = float(np.mean(x_tr))
     u_tr = x_tr - x_center
     u_ev = x_ev - x_center
-    half_span = max(float(np.max(np.abs(u_tr))), float(np.max(np.abs(u_ev))))
+    half_span = float(np.max(np.abs(u_tr)))
     L = boundary_factor * half_span
 
     j = np.arange(1, m_basis + 1, dtype=np.float64)
@@ -147,154 +165,407 @@ def _closed_form_spectral_reference(
     phi_tr = (1.0 / math.sqrt(L)) * np.sin(np.outer(u_tr + L, sqrt_lam))
     phi_ev = (1.0 / math.sqrt(L)) * np.sin(np.outer(u_ev + L, sqrt_lam))
 
-    # Augment with weakly informative intercept so mean level is learned cleanly
-    A_tr = np.column_stack([np.ones(len(x_tr)), phi_tr])
-    A_ev = np.column_stack([np.ones(len(x_ev)), phi_ev])
-    y_mean = float(np.mean(y_tr))
-    prior_var = np.concatenate([[225.0], psd])
+    if include_intercept:
+        a_tr = np.column_stack([np.ones(len(x_tr)), phi_tr])
+        a_ev = np.column_stack([np.ones(len(x_ev)), phi_ev])
+        y_mean = float(np.mean(y_tr))
+        prior_var = np.concatenate([[100.0], psd])
+        prior_mean = np.zeros(m_basis + 1, dtype=np.float64)
+        prior_mean[0] = y_mean
+    else:
+        a_tr = phi_tr
+        a_ev = phi_ev
+        prior_var = psd
+        prior_mean = np.zeros(m_basis, dtype=np.float64)
+
     prior_prec = np.diag(1.0 / np.maximum(prior_var, 1e-12))
-    prior_mean = np.zeros(m_basis + 1, dtype=np.float64)
-    prior_mean[0] = y_mean
-
     inv_s2 = 1.0 / (sigma * sigma)
-    post_prec = inv_s2 * (A_tr.T @ A_tr) + prior_prec
+    post_prec = inv_s2 * (a_tr.T @ a_tr) + prior_prec
     post_cov = np.linalg.inv(post_prec)
-    post_mean = post_cov @ (inv_s2 * (A_tr.T @ y_tr) + prior_prec @ prior_mean)
+    post_mean = post_cov @ (inv_s2 * (a_tr.T @ y_tr) + prior_prec @ prior_mean)
 
-    pred_mu = A_ev @ post_mean
-    pred_var = (sigma * sigma) + np.einsum("ij,jk,ik->i", A_ev, post_cov, A_ev)
+    pred_mu = a_ev @ post_mean
+    pred_var = (sigma * sigma) + np.einsum("ij,jk,ik->i", a_ev, post_cov, a_ev)
     return pred_mu, np.sqrt(np.maximum(pred_var, 1e-9))
 
 
-def _build_hsgp_large_n(
+def _sample_irregular_segment(
+    rng: np.random.Generator, lo: float, hi: float, n: int
+) -> np.ndarray:
+    """Sample n irregular sensor locations with minimum spacing around ~0.15."""
+    for _ in range(300):
+        pts = np.sort(rng.uniform(lo, hi, size=n))
+        diffs = np.diff(pts)
+        d_min = float(np.min(diffs))
+        if 0.12 <= d_min <= 0.21 and float(np.max(diffs)) <= 0.65:
+            return np.round(pts, 4)
+    grid = np.linspace(lo, hi, n)
+    return np.round(grid, 4)
+
+
+def _build_gp_sparse_weakly_identified_ell(
     seed: int, rng: np.random.Generator
 ) -> tuple[dict[str, bytes], dict[str, Any]]:
-    n_train = 1500
-    n_left = n_train // 2
-    n_right = n_train - n_left
-    n_int = 80
-    n_gap = 60
-    n_ext = 60
-    n_eval = n_int + n_gap + n_ext
+    n_train = 28
+    n_eval = 60
+    ell_true = 1.6
+    eta_true = 1.2
+    sigma_true = 0.45
 
-    x_tr_left = rng.uniform(0.0, 4.2, size=n_left)
-    x_tr_right = rng.uniform(5.8, 10.0, size=n_right)
-    x_tr = np.round(np.sort(np.concatenate([x_tr_left, x_tr_right])), 4)
-
-    x_ev_int = np.round(
-        np.concatenate(
-            [
-                rng.uniform(0.05, 4.15, size=n_int // 2),
-                rng.uniform(5.85, 9.95, size=n_int - n_int // 2),
-            ]
-        ),
-        4,
+    x_tr = np.concatenate(
+        [
+            _sample_irregular_segment(rng, 0.05, 3.45, 14),
+            _sample_irregular_segment(rng, 7.05, 9.95, 14),
+        ]
     )
-    x_ev_gap = np.round(rng.uniform(4.28, 5.72, size=n_gap), 4)
-    x_ev_ext = np.round(rng.uniform(10.05, 11.80, size=n_ext), 4)
-    x_ev = np.concatenate([x_ev_int, x_ev_gap, x_ev_ext])
+    x_ev = np.round(np.sort(rng.uniform(3.58, 6.92, size=n_eval)), 4)
+    x_all = np.concatenate([x_tr, x_ev])
+    k_all = _matern52_cov(x_all, x_all, ell_true, eta_true) + 1e-8 * np.eye(len(x_all))
+    chol_all = np.linalg.cholesky(k_all)
 
-    sigma_true = float(rng.uniform(0.42, 0.50))
+    eval_rng = np.random.default_rng(np.random.SeedSequence([913001, seed]))
 
-    # Draw a smooth multi-frequency signal + gentle trend strictly inside [15, 55]
-    # whose extrapolation region stays well away from 0 so boundary collapse fails sharply.
-    f_tr = f_ev = None
-    signal_params: dict[str, float] = {}
-    for _ in range(150):
-        mu0 = float(rng.uniform(31.0, 38.0))
-        slope = float(rng.uniform(0.45, 0.80) * rng.choice([-1.0, 1.0]))
-        a1 = float(rng.uniform(5.2, 6.8))
-        a2 = float(rng.uniform(2.8, 4.0))
-        a3 = float(rng.uniform(1.1, 1.8))
-        w1 = float(rng.uniform(0.58, 0.74))
-        w2 = float(rng.uniform(1.25, 1.55))
-        w3 = float(rng.uniform(1.95, 2.30))
-        p1 = float(rng.uniform(0.0, 2.0 * math.pi))
-        p2 = float(rng.uniform(0.0, 2.0 * math.pi))
-        p3 = float(rng.uniform(0.0, 2.0 * math.pi))
+    f_tr = f_ev = y_tr = y_ev = None
+    or_mu = or_sd = None
+    oracle_crps = const_crps = linear_crps = short_ell_crps = long_ell_crps = 0.0
 
-        def _eval_f(xv: np.ndarray) -> np.ndarray:
-            return (
-                mu0
-                + slope * (xv - 5.0)
-                + a1 * np.sin(w1 * xv + p1)
-                + a2 * np.cos(w2 * xv + p2)
-                + a3 * np.sin(w3 * xv + p3)
-            )
-
-        cand_tr = _eval_f(x_tr)
-        cand_ev = _eval_f(x_ev)
-        cand_all = np.concatenate([cand_tr, cand_ev])
-        cand_ext = cand_ev[n_int + n_gap :]
-        if (
-            float(np.min(cand_all)) >= 16.0
-            and float(np.max(cand_all)) <= 54.0
-            and float(np.min(cand_ext)) >= 18.0
-            and float(np.std(cand_tr)) >= 4.0
+    for _ in range(180):
+        f_all = chol_all @ rng.standard_normal(len(x_all))
+        cand_f_tr = f_all[:n_train]
+        cand_f_ev = f_all[n_train:]
+        if not (
+            float(np.max(np.abs(f_all))) <= 3.6
+            and float(np.std(cand_f_tr)) >= 0.70
+            and float(np.std(cand_f_ev)) >= 0.45
+            and float(np.max(np.abs(cand_f_ev - float(np.mean(cand_f_tr))))) >= 0.90
         ):
-            f_tr = cand_tr
-            f_ev = cand_ev
-            signal_params = {
-                "mu0": mu0,
-                "slope": slope,
-                "sigma": sigma_true,
-                "a1": a1,
-                "a2": a2,
-                "a3": a3,
-                "w1": w1,
-                "w2": w2,
-                "w3": w3,
-            }
-            break
-    if f_tr is None or f_ev is None:
-        mu0, slope = 34.0, 0.55
-        f_tr = (
-            mu0
-            + slope * (x_tr - 5.0)
-            + 5.8 * np.sin(0.66 * x_tr + 0.5)
-            + 3.2 * np.cos(1.38 * x_tr + 1.1)
-            + 1.3 * np.sin(2.10 * x_tr + 2.0)
-        )
-        f_ev = (
-            mu0
-            + slope * (x_ev - 5.0)
-            + 5.8 * np.sin(0.66 * x_ev + 0.5)
-            + 3.2 * np.cos(1.38 * x_ev + 1.1)
-            + 1.3 * np.sin(2.10 * x_ev + 2.0)
-        )
-        signal_params = {"mu0": mu0, "slope": slope, "sigma": sigma_true}
+            continue
 
-    y_tr = np.round(f_tr + rng.normal(0.0, sigma_true, size=n_train), 4)
-    y_ev = np.round(f_ev + rng.normal(0.0, sigma_true, size=n_eval), 4)
+        cand_y_tr = np.round(cand_f_tr + rng.normal(0.0, sigma_true, size=n_train), 4)
+        cand_y_ev = np.round(cand_f_ev + rng.normal(0.0, sigma_true, size=n_eval), 4)
+
+        c_or_mu, c_or_sd = _exact_gp_posterior(
+            x_tr, cand_y_tr, x_ev, ell=ell_true, eta=eta_true, sigma=sigma_true
+        )
+        c_s_mu, c_s_sd = _exact_gp_posterior(
+            x_tr, cand_y_tr, x_ev, ell=0.25, eta=eta_true, sigma=sigma_true
+        )
+        c_l_mu, c_l_sd = _exact_gp_posterior(
+            x_tr, cand_y_tr, x_ev, ell=6.0, eta=eta_true, sigma=sigma_true
+        )
+
+        # Linear OLS baseline
+        a_lin_tr = np.column_stack([np.ones(n_train), x_tr])
+        a_lin_ev = np.column_stack([np.ones(n_eval), x_ev])
+        coef_lin, *_ = np.linalg.lstsq(a_lin_tr, cand_y_tr, rcond=None)
+        resid_lin = cand_y_tr - a_lin_tr @ coef_lin
+        sd_lin = max(float(np.sqrt(np.sum(resid_lin**2) / max(n_train - 2, 1))), 0.1)
+        mu_lin = a_lin_ev @ coef_lin
+
+        mu_const = np.full(n_eval, float(np.mean(cand_y_tr)), dtype=np.float64)
+        sd_const = max(float(np.std(cand_y_tr, ddof=1)), 0.1)
+
+        z_mc = eval_rng.standard_normal((1500, n_eval))
+        c_or_crps = float(
+            np.mean(
+                bp.empirical_crps(c_or_mu[None, :] + z_mc * c_or_sd[None, :], cand_y_ev)
+            )
+        )
+        c_const_crps = float(
+            np.mean(bp.empirical_crps(mu_const[None, :] + z_mc * sd_const, cand_y_ev))
+        )
+        c_lin_crps = float(
+            np.mean(bp.empirical_crps(mu_lin[None, :] + z_mc * sd_lin, cand_y_ev))
+        )
+        c_s_crps = float(
+            np.mean(
+                bp.empirical_crps(c_s_mu[None, :] + z_mc * c_s_sd[None, :], cand_y_ev)
+            )
+        )
+        c_l_crps = float(
+            np.mean(
+                bp.empirical_crps(c_l_mu[None, :] + z_mc * c_l_sd[None, :], cand_y_ev)
+            )
+        )
+
+        # Ensure the realized gap curve genuinely rewards calibrated spatial correlation
+        if (
+            c_or_crps <= 0.85 * min(c_const_crps, c_lin_crps)
+            and float(np.sqrt(np.mean((c_s_mu - c_or_mu) ** 2))) >= 0.58
+        ):
+            f_tr, f_ev = cand_f_tr, cand_f_ev
+            y_tr, y_ev = cand_y_tr, cand_y_ev
+            or_mu, or_sd = c_or_mu, c_or_sd
+            oracle_crps = c_or_crps
+            const_crps = c_const_crps
+            linear_crps = c_lin_crps
+            short_ell_crps = c_s_crps
+            long_ell_crps = c_l_crps
+            break
+
+    if f_tr is None or y_tr is None or y_ev is None or or_mu is None or or_sd is None:
+        # Deterministic fallback draw
+        f_all = chol_all @ rng.standard_normal(len(x_all))
+        f_tr, f_ev = f_all[:n_train], f_all[n_train:]
+        y_tr = np.round(f_tr + rng.normal(0.0, sigma_true, size=n_train), 4)
+        y_ev = np.round(f_ev + rng.normal(0.0, sigma_true, size=n_eval), 4)
+        or_mu, or_sd = _exact_gp_posterior(
+            x_tr, y_tr, x_ev, ell=ell_true, eta=eta_true, sigma=sigma_true
+        )
+        z_mc = eval_rng.standard_normal((1500, n_eval))
+        oracle_crps = float(
+            np.mean(bp.empirical_crps(or_mu[None, :] + z_mc * or_sd[None, :], y_ev))
+        )
+        const_crps = float(
+            np.mean(
+                bp.empirical_crps(
+                    float(np.mean(y_tr)) + z_mc * max(float(np.std(y_tr, ddof=1)), 0.1),
+                    y_ev,
+                )
+            )
+        )
+        linear_crps = const_crps
+        short_ell_crps = const_crps
+        long_ell_crps = const_crps
 
     train_rows = [
         {"obs_id": f"obs_{i + 1:04d}", "x": float(x_tr[i]), "y": float(y_tr[i])}
         for i in range(n_train)
     ]
 
-    # Reference closed-form spectral GP posterior (ell ~ 2.0, eta ~ 7.0)
-    ref_mu_ev, ref_sd_ev = _closed_form_spectral_reference(
-        x_tr,
-        y_tr,
-        x_ev,
-        ell=2.0,
-        eta=7.0,
-        sigma=sigma_true,
-        m_basis=44,
-        boundary_factor=2.2,
+    perm = rng.permutation(n_eval)
+    public_eval: list[dict[str, Any]] = []
+    hidden_queries: list[dict[str, Any]] = []
+    for new_pos, old_idx in enumerate(perm):
+        i = int(old_idx)
+        qid = f"q_{new_pos + 1:04d}"
+        public_eval.append({"query_id": qid, "x": float(x_ev[i])})
+        hidden_queries.append(
+            {
+                "query_id": qid,
+                "stratum": "gap",
+                "x": float(x_ev[i]),
+                "f_true": float(f_ev[i]),
+                "y_true": float(y_ev[i]),
+                "oracle_mu": float(or_mu[i]),
+                "oracle_sd": float(or_sd[i]),
+            }
+        )
+
+    domain_notes = (
+        "# Domain Notes: Spatial Transect Survey\n\n"
+        "- Measurements `y` come from 28 stationary sensors deployed along a 10-meter\n"
+        "  transect (`x` in `[0, 10]` m), with an uninstrumented central zone between\n"
+        "  `x = 3.5` m and `x = 7.0` m where predictions are needed.\n"
+        "- Adjacent instrumented sensors sit as close as roughly `0.15` m apart.\n"
+        "- Physical field measurements vary smoothly along the transect over\n"
+        "  characteristic spatial scales of approximately `0.8` to `3.0` m.\n"
+        "- Under normal operating conditions, observed values typically remain within\n"
+        "  roughly `[-4, 4]` units, subject to moderate instrument noise.\n"
     )
 
-    # Naive cubic polynomial regression baseline (underfits oscillations, poor extrapolation)
-    xc_tr = (x_tr - 5.0) / 5.0
-    xc_ev = (x_ev - 5.0) / 5.0
-    X_poly_tr = np.column_stack([np.ones(n_train), xc_tr, xc_tr**2, xc_tr**3])
-    X_poly_ev = np.column_stack([np.ones(n_eval), xc_ev, xc_ev**2, xc_ev**3])
-    coef_poly, *_ = np.linalg.lstsq(X_poly_tr, y_tr, rcond=None)
-    resid_poly = y_tr - X_poly_tr @ coef_poly
-    s_poly = float(np.sqrt(np.mean(resid_poly**2)))
-    poly_mu_ev = X_poly_ev @ coef_poly
+    data_dict = (
+        "# Data Dictionary\n\n"
+        "## Files in `inputs/`\n\n"
+        "- `train.csv`: 28 labeled sensor observations `(obs_id, x, y)` on `[0, 3.5]` "
+        "and `[7.0, 10.0]`.\n"
+        "- `eval_queries.csv`: 60 unlabeled query locations `(query_id, x)` across the "
+        "interior segment `(3.5, 7.0)`.\n"
+        "- `domain_notes.md`: Physical context for the transect and measurement scale.\n\n"
+        "## Columns\n\n"
+        "- `obs_id` (`train.csv` only): Unique training observation identifier.\n"
+        "- `query_id` (`eval_queries.csv` only): Unique evaluation query identifier.\n"
+        "- `x`: 1D spatial coordinate along the transect.\n"
+        "- `y` (`train.csv` only): Continuous sensor reading.\n"
+    )
 
-    strata_raw = ["interpolation"] * n_int + ["gap"] * n_gap + ["extrapolation"] * n_ext
+    inputs = {
+        "train.csv": bp.csv_bytes(["obs_id", "x", "y"], train_rows),
+        "eval_queries.csv": bp.csv_bytes(["query_id", "x"], public_eval),
+        "domain_notes.md": domain_notes.encode("utf-8"),
+        "DATA_DICTIONARY.md": data_dict.encode("utf-8"),
+    }
+    hidden: dict[str, Any] = {
+        "regime": "gp_sparse_weakly_identified_ell",
+        "n_train": n_train,
+        "require_prior_sensitive": None,
+        "queries": hidden_queries,
+        "oracle_crps": oracle_crps,
+        "const_crps": const_crps,
+        "linear_crps": linear_crps,
+        "short_ell_crps": short_ell_crps,
+        "long_ell_crps": long_ell_crps,
+        "true_params": {
+            "ell": ell_true,
+            "eta": eta_true,
+            "sigma": sigma_true,
+        },
+    }
+    return inputs, hidden
+
+
+def _build_hsgp_boundary_extrapolation(
+    seed: int, rng: np.random.Generator
+) -> tuple[dict[str, bytes], dict[str, Any]]:
+    n_train = 1200
+    n_int = 60
+    n_ext = 30
+    n_eval = n_int + n_ext
+
+    x_tr = np.round(rng.uniform(-1.0, 1.0, size=n_train), 5)
+    x_ev_int = np.round(rng.uniform(-0.85, 0.85, size=n_int), 5)
+    # 15 queries on left boundary/extrapolation [-1.30, -0.85] and 15 on right [0.85, 1.30]
+    x_ev_ext = np.round(
+        np.concatenate(
+            [
+                rng.uniform(-1.30, -1.00, size=10),
+                rng.uniform(-1.00, -0.85, size=5),
+                rng.uniform(0.85, 1.00, size=5),
+                rng.uniform(1.00, 1.30, size=10),
+            ]
+        ),
+        5,
+    )
+    x_ev = np.concatenate([x_ev_int, x_ev_ext])
+
+    ell_true = float(rng.uniform(0.28, 0.36))
+    eta_true = float(rng.uniform(2.6, 3.2))
+    sigma_true = float(rng.uniform(0.38, 0.44))
+    mu0_true = float(rng.uniform(10.0, 14.0))
+
+    # Draw stationary Matern-5/2 GP realization over [-1.30, 1.30] using wide L_gen
+    l_gen = 3.2 * 1.30
+    m_gen = 72
+    j_gen = np.arange(1, m_gen + 1, dtype=np.float64)
+    sl_gen = j_gen * math.pi / (2.0 * l_gen)
+    psd_gen = _spectral_matern52_1d(sl_gen, ell_true, eta_true)
+    phi_tr_g = (1.0 / math.sqrt(l_gen)) * np.sin(np.outer(x_tr + l_gen, sl_gen))
+    phi_ev_g = (1.0 / math.sqrt(l_gen)) * np.sin(np.outer(x_ev + l_gen, sl_gen))
+
+    x_poly_tr = np.column_stack([np.ones(n_train), x_tr, x_tr**2, x_tr**3])
+    x_poly_ev = np.column_stack([np.ones(n_eval), x_ev, x_ev**2, x_ev**3])
+    eval_rng = np.random.default_rng(np.random.SeedSequence([913002, seed]))
+    n_mc = 1500
+    z_mc_fixed = eval_rng.standard_normal((n_mc, n_eval))
+
+    f_tr = f_ev = y_tr = y_ev = None
+    ref_mu_ev = ref_sd_ev = poly_mu_ev = None
+    s_poly = 1.0
+    for _ in range(300):
+        w = rng.standard_normal(m_gen) * np.sqrt(psd_gen)
+        cand_tr = mu0_true + phi_tr_g @ w
+        cand_ev = mu0_true + phi_ev_g @ w
+        cand_ext = cand_ev[n_int:]
+        ext_dev = float(np.mean(np.abs(cand_ext - float(np.mean(cand_tr)))))
+        if not (
+            float(np.min(cand_tr)) >= 4.0
+            and float(np.max(cand_tr)) <= 24.0
+            and float(np.min(cand_ext)) >= 5.0
+            and float(np.max(cand_ext)) <= 24.0
+            and ext_dev >= 2.3
+            and float(np.std(cand_tr)) >= 1.8
+        ):
+            continue
+
+        cand_y_tr = np.round(cand_tr + rng.normal(0.0, sigma_true, size=n_train), 4)
+        cand_y_ev = np.round(cand_ev + rng.normal(0.0, sigma_true, size=n_eval), 4)
+
+        c_ref_mu, c_ref_sd = _closed_form_spectral_reference(
+            x_tr,
+            cand_y_tr,
+            x_ev,
+            ell=ell_true,
+            eta=eta_true,
+            sigma=sigma_true,
+            m_basis=48,
+            boundary_factor=2.4,
+            include_intercept=True,
+        )
+        c_c12_mu, c_c12_sd = _closed_form_spectral_reference(
+            x_tr,
+            cand_y_tr,
+            x_ev,
+            ell=ell_true,
+            eta=eta_true,
+            sigma=sigma_true,
+            m_basis=28,
+            boundary_factor=1.2,
+            include_intercept=True,
+        )
+        coef_poly, *_ = np.linalg.lstsq(x_poly_tr, cand_y_tr, rcond=None)
+        resid_poly = cand_y_tr - x_poly_tr @ coef_poly
+        c_s_poly = max(float(np.sqrt(np.mean(resid_poly**2))), 0.1)
+        c_poly_mu = x_poly_ev @ coef_poly
+
+        # Verify finite-sample calibration of exact Bayes oracle and non-forgiving contrast
+        c_ref_draws = c_ref_mu[None, :] + z_mc_fixed * c_ref_sd[None, :]
+        c_ref_crps = bp.empirical_crps(c_ref_draws, cand_y_ev)
+        c_poly_draws = c_poly_mu[None, :] + z_mc_fixed * c_s_poly
+        c_poly_crps = bp.empirical_crps(c_poly_draws, cand_y_ev)
+        c_c12_draws = c_c12_mu[None, :] + z_mc_fixed * c_c12_sd[None, :]
+        c_c12_crps = bp.empirical_crps(c_c12_draws, cand_y_ev)
+
+        pit_or = np.mean(c_ref_draws <= cand_y_ev[None, :], axis=0)
+        pit_int = pit_or[:n_int]
+        pit_ext = pit_or[n_int:]
+        ks_int = bp.ks_uniform_stat(pit_int)
+        ks_ext = bp.ks_uniform_stat(pit_ext)
+        cov_int = float(np.mean((pit_int >= 0.10) & (pit_int <= 0.90)))
+        cov_ext = float(np.mean((pit_ext >= 0.10) & (pit_ext <= 0.90)))
+
+        if (
+            float(np.mean(c_ref_crps[:n_int]))
+            <= 0.45 * float(np.mean(c_poly_crps[:n_int]))
+            and float(np.mean(c_c12_crps[n_int:]))
+            >= 1.50 * float(np.mean(c_ref_crps[n_int:]))
+            and ks_int <= 0.16
+            and ks_ext <= 0.22
+            and 0.70 <= cov_int <= 0.90
+            and 0.63 <= cov_ext <= 0.93
+        ):
+            f_tr, f_ev = cand_tr, cand_ev
+            y_tr, y_ev = cand_y_tr, cand_y_ev
+            ref_mu_ev, ref_sd_ev = c_ref_mu, c_ref_sd
+            poly_mu_ev = c_poly_mu
+            s_poly = c_s_poly
+            break
+
+    if (
+        f_tr is None
+        or f_ev is None
+        or y_tr is None
+        or y_ev is None
+        or ref_mu_ev is None
+        or ref_sd_ev is None
+        or poly_mu_ev is None
+    ):
+        w = rng.standard_normal(m_gen) * np.sqrt(psd_gen)
+        f_tr = mu0_true + phi_tr_g @ w
+        f_ev = mu0_true + phi_ev_g @ w
+        y_tr = np.round(f_tr + rng.normal(0.0, sigma_true, size=n_train), 4)
+        y_ev = np.round(f_ev + rng.normal(0.0, sigma_true, size=n_eval), 4)
+        ref_mu_ev, ref_sd_ev = _closed_form_spectral_reference(
+            x_tr,
+            y_tr,
+            x_ev,
+            ell=ell_true,
+            eta=eta_true,
+            sigma=sigma_true,
+            m_basis=48,
+            boundary_factor=2.4,
+            include_intercept=True,
+        )
+        coef_poly, *_ = np.linalg.lstsq(x_poly_tr, y_tr, rcond=None)
+        resid_poly = y_tr - x_poly_tr @ coef_poly
+        s_poly = max(float(np.sqrt(np.mean(resid_poly**2))), 0.1)
+        poly_mu_ev = x_poly_ev @ coef_poly
+
+    train_rows = [
+        {"obs_id": f"obs_{i + 1:04d}", "x": float(x_tr[i]), "y": float(y_tr[i])}
+        for i in range(n_train)
+    ]
+
+    strata_raw = ["interpolation"] * n_int + ["extrapolation"] * n_ext
     perm = rng.permutation(n_eval)
     public_eval: list[dict[str, Any]] = []
     hidden_queries: list[dict[str, Any]] = []
@@ -315,7 +586,7 @@ def _build_hsgp_large_n(
             }
         )
 
-    eval_rng = np.random.default_rng(np.random.SeedSequence([912001, seed]))
+    eval_rng = np.random.default_rng(np.random.SeedSequence([913002, seed]))
     n_mc = 1500
     y_c = np.array([q["y_true"] for q in hidden_queries], dtype=np.float64)
     f_c = np.array([q["f_true"] for q in hidden_queries], dtype=np.float64)
@@ -324,12 +595,10 @@ def _build_hsgp_large_n(
     poly_mu_c = np.array([q["poly_mu"] for q in hidden_queries], dtype=np.float64)
     strata = [q["stratum"] for q in hidden_queries]
     idx_int = np.array([i for i, s in enumerate(strata) if s == "interpolation"])
-    idx_gap = np.array([i for i, s in enumerate(strata) if s == "gap"])
     idx_ext = np.array([i for i, s in enumerate(strata) if s == "extrapolation"])
 
     ref_draws = (
-        ref_mu_c[None, :]
-        + eval_rng.normal(0.0, 1.0, size=(n_mc, n_eval)) * ref_sd_c[None, :]
+        ref_mu_c[None, :] + eval_rng.standard_normal((n_mc, n_eval)) * ref_sd_c[None, :]
     )
     ref_crps_vec = bp.empirical_crps(ref_draws, y_c)
 
@@ -337,159 +606,128 @@ def _build_hsgp_large_n(
     poly_crps_vec = bp.empirical_crps(poly_draws, y_c)
 
     ref_ext_rmse = float(np.sqrt(np.mean((ref_mu_c[idx_ext] - f_c[idx_ext]) ** 2)))
-    ref_gap_rmse = float(np.sqrt(np.mean((ref_mu_c[idx_gap] - f_c[idx_gap]) ** 2)))
 
-    # 24 anchor queries: 8 interpolation + 8 gap + 8 extrapolation
-    anchor_indices = idx_int[:8].tolist() + idx_gap[:8].tolist() + idx_ext[:8].tolist()
-
-    domain_bounds = {
-        "response_support": "real",
-        "natural_unit_bounds": {
-            "typical_median_range": [20.0, 50.0],
-            "p95_upper_bound": 65.0,
-            "physical_ceiling": 180.0,
-        },
-        "characteristic_smoothness_scale": [1.0, 4.5],
-        "n_train": n_train,
-        "n_eval": n_eval,
-        "training_x_domain": [0.0, 10.0],
-        "notes": (
-            "The response y is a smooth 1D continuous sensor measurement collected "
-            "over coordinate x in [0, 10] with an unobserved interior segment (4.2, 5.8). "
-            "Typical operational levels lie between 15 and 55, and readings beyond "
-            "[-50, 180] are physically implausible."
-        ),
-    }
+    domain_notes = (
+        "# Domain Notes: Continuous Calibration Curve\n\n"
+        "- Training data comprise 1,200 noisy instrument readings `y` measured across\n"
+        "  standardized operating positions `x` in `[-1.0, 1.0]`.\n"
+        "- Evaluation queries include both interior operating positions (`|x| <= 0.85`)\n"
+        "  and boundary/near-extrapolation positions (`0.85 <= |x| <= 1.30`).\n"
+        "- The underlying response curve varies smoothly over coordinate scales of\n"
+        "  roughly `0.2` to `0.8` units and remains strictly positive (typically\n"
+        "  between `4` and `24`) across the full operating envelope.\n"
+    )
 
     data_dict = (
         "# Data Dictionary\n\n"
         "## Files in `inputs/`\n\n"
-        "- `train.csv`: 1,500 noisy continuous sensor measurements `(x, y)` collected "
-        "across `[0.0, 4.2]` and `[5.8, 10.0]`.\n"
-        "- `eval_queries.csv`: 200 evaluation locations `x` spanning the observed "
-        "segments, the interior gap `(4.2, 5.8)`, and forward locations `x in (10.0, 11.8]`.\n"
-        "- `domain_bounds.json`: Natural-unit response range and characteristic physical "
-        "variation scale.\n\n"
+        "- `train.csv`: 1,200 labeled measurements `(obs_id, x, y)` on `x in [-1, 1]`.\n"
+        "- `eval_queries.csv`: 90 unlabeled queries `(query_id, x)` spanning interior "
+        "and boundary/extrapolation coordinates in `[-1.30, 1.30]`.\n"
+        "- `domain_notes.md`: Physical context for the response curve and operating range.\n\n"
         "## Columns\n\n"
         "- `obs_id` (`train.csv` only): Unique training observation identifier.\n"
         "- `query_id` (`eval_queries.csv` only): Unique evaluation query identifier.\n"
-        "- `x`: 1D continuous coordinate.\n"
-        "- `y` (`train.csv` only): Continuous sensor reading.\n\n"
-        "## Additional `fit_summary.json` Prior Sensitivity Fields\n\n"
-        "Because evaluation queries extend past `x = 10.0`, include these additional "
-        'finite float fields inside `fit_summary.json["prior_sensitivity"]` computed '
-        "over queries with `x > 10.0`:\n"
-        "- `baseline_forward_sd`: mean posterior predictive SD on `x > 10.0` under the primary prior.\n"
-        "- `alternative_forward_sd`: mean posterior predictive SD on `x > 10.0` under the alternative prior.\n"
-        "- `mean_shift_forward`: mean absolute shift in posterior predictive mean on `x > 10.0`.\n"
+        "- `x`: 1D continuous operating coordinate.\n"
+        "- `y` (`train.csv` only): Continuous sensor measurement.\n"
     )
 
     inputs = {
         "train.csv": bp.csv_bytes(["obs_id", "x", "y"], train_rows),
         "eval_queries.csv": bp.csv_bytes(["query_id", "x"], public_eval),
-        "domain_bounds.json": (
-            json.dumps(domain_bounds, indent=2, sort_keys=True) + "\n"
-        ).encode("utf-8"),
+        "domain_notes.md": domain_notes.encode("utf-8"),
         "DATA_DICTIONARY.md": data_dict.encode("utf-8"),
     }
     hidden: dict[str, Any] = {
-        "regime": "hsgp_large_n_extrapolation",
-        "response_support": "real",
+        "regime": "hsgp_boundary_extrapolation",
         "n_train": n_train,
-        "prior_bounds": {
-            "lower_plausible": 5.0,
-            "upper_plausible": 65.0,
-            "positive_only": False,
-        },
+        "require_prior_sensitive": None,
         "queries": hidden_queries,
-        "anchor_query_indices": anchor_indices,
-        "ref_overall_crps": float(np.mean(ref_crps_vec)),
         "ref_int_crps": float(np.mean(ref_crps_vec[idx_int])),
-        "ref_gap_crps": float(np.mean(ref_crps_vec[idx_gap])),
         "ref_ext_crps": float(np.mean(ref_crps_vec[idx_ext])),
-        "ref_gap_rmse": ref_gap_rmse,
+        "ref_overall_crps": float(np.mean(ref_crps_vec)),
         "ref_ext_rmse": ref_ext_rmse,
-        "poly_overall_crps": float(np.mean(poly_crps_vec)),
         "poly_int_crps": float(np.mean(poly_crps_vec[idx_int])),
-        "poly_gap_crps": float(np.mean(poly_crps_vec[idx_gap])),
         "poly_ext_crps": float(np.mean(poly_crps_vec[idx_ext])),
-        "signal_params": signal_params,
+        "true_params": {
+            "ell": ell_true,
+            "eta": eta_true,
+            "sigma": sigma_true,
+            "mu0": mu0_true,
+        },
     }
     return inputs, hidden
 
 
-def _sample_negbin(
-    rng: np.random.Generator, mu: np.ndarray, alpha_disp: float
-) -> np.ndarray:
-    """Sample NegativeBinomial(mean=mu, dispersion=alpha_disp) counts."""
-    mu_safe = np.clip(np.asarray(mu, dtype=np.float64), 1e-6, 1e6)
-    gamma_rate = rng.gamma(shape=alpha_disp, scale=mu_safe / alpha_disp)
-    return rng.poisson(gamma_rate)
+def _conjugate_linear_crps(
+    x_tr: np.ndarray,
+    y_tr: np.ndarray,
+    x_ev: np.ndarray,
+    y_ev: np.ndarray,
+    *,
+    prior_sd: float,
+    sigma: float,
+    rng: np.random.Generator,
+) -> float:
+    """Exact Bayesian Gaussian linear regression CRPS with N(0, prior_sd^2) slope prior."""
+    n_tr, p = x_tr.shape
+    a_tr = np.column_stack([np.ones(n_tr), x_tr])
+    a_ev = np.column_stack([np.ones(len(x_ev)), x_ev])
+    prior_prec = np.diag(
+        np.concatenate([[1.0 / 25.0], np.full(p, 1.0 / (prior_sd * prior_sd))])
+    )
+    inv_s2 = 1.0 / (sigma * sigma)
+    post_prec = inv_s2 * (a_tr.T @ a_tr) + prior_prec
+    post_cov = np.linalg.inv(post_prec)
+    post_mean = post_cov @ (inv_s2 * (a_tr.T @ y_tr))
+    pred_mu = a_ev @ post_mean
+    pred_sd = np.sqrt(
+        np.maximum(sigma * sigma + np.einsum("ij,jk,ik->i", a_ev, post_cov, a_ev), 1e-9)
+    )
+    draws = pred_mu[None, :] + rng.standard_normal((1500, len(y_ev))) * pred_sd[None, :]
+    return float(np.mean(bp.empirical_crps(draws, y_ev)))
 
 
-def _build_sparse_nonconjugate_counts(
+def _build_sparse_p_near_n_shrinkage(
     seed: int, rng: np.random.Generator
 ) -> tuple[dict[str, bytes], dict[str, Any]]:
-    n_train = 75
-    n_eval = 140
-    p = 45
+    n_train = 45
+    n_eval = 100
+    p = 40
+    sigma_true = 0.8
 
     idx = np.arange(p)
     cov = 0.45 ** np.abs(idx[:, None] - idx[None, :])
     chol = np.linalg.cholesky(cov)
 
-    # Rejection loop keeps counts cleanly within realistic [0, ~250] operational range
-    X_tr = X_ev = y_tr = y_ev = mu_tr = mu_ev = None
-    active_idx: list[int] = []
-    alpha_true = 2.6
-    alpha_disp_true = 3.8
+    x_tr_raw = rng.standard_normal((n_train, p)) @ chol.T
+    x_ev_raw = rng.standard_normal((n_eval, p)) @ chol.T
+    # Standardize using training moments so predictors are cleanly unit-scaled
+    col_mean = np.mean(x_tr_raw, axis=0)
+    col_sd = np.maximum(np.std(x_tr_raw, axis=0, ddof=1), 1e-6)
+    x_tr = np.round((x_tr_raw - col_mean) / col_sd, 4)
+    x_ev = np.round((x_ev_raw - col_mean) / col_sd, 4)
 
-    for _ in range(80):
-        cand_X_tr = np.round(rng.normal(0.0, 1.0, size=(n_train, p)) @ chol.T, 4)
-        cand_X_ev = np.round(rng.normal(0.0, 1.0, size=(n_eval, p)) @ chol.T, 4)
+    active_idx = sorted(rng.choice(np.arange(p), size=3, replace=False).tolist())
+    active_effects = np.array([2.2, -1.8, 1.5], dtype=np.float64)
+    rng.shuffle(active_effects)
+    beta_true = np.zeros(p, dtype=np.float64)
+    for k, j in enumerate(active_idx):
+        beta_true[j] = float(active_effects[k])
 
-        cand_active = sorted(rng.choice(np.arange(p), size=4, replace=False).tolist())
-        mags = rng.uniform(0.42, 0.56, size=4)
-        signs = np.array([1.0, -1.0, 1.0, -1.0])
-        rng.shuffle(signs)
-        cand_beta = np.zeros(p, dtype=np.float64)
-        for k, j in enumerate(cand_active):
-            cand_beta[j] = float(signs[k] * mags[k])
-
-        cand_alpha = float(rng.uniform(2.40, 2.75))
-        cand_disp = float(rng.uniform(3.2, 4.8))
-
-        cand_mu_tr = np.exp(cand_alpha + cand_X_tr @ cand_beta)
-        cand_mu_ev = np.exp(cand_alpha + cand_X_ev @ cand_beta)
-        cand_y_tr = _sample_negbin(rng, cand_mu_tr, cand_disp)
-        cand_y_ev = _sample_negbin(rng, cand_mu_ev, cand_disp)
-
-        if (
-            int(np.max(cand_y_tr)) <= 320
-            and int(np.max(cand_y_ev)) <= 350
-            and float(np.quantile(cand_y_tr, 0.90)) <= 125.0
-            and float(np.median(cand_y_tr)) >= 6.0
-        ):
-            X_tr, X_ev = cand_X_tr, cand_X_ev
-            y_tr, y_ev = cand_y_tr, cand_y_ev
-            mu_tr, mu_ev = cand_mu_tr, cand_mu_ev
-            active_idx = cand_active
-            alpha_true = cand_alpha
-            alpha_disp_true = cand_disp
-            break
-
-    assert (
-        X_tr is not None and X_ev is not None and y_tr is not None and y_ev is not None
-    )
-    assert mu_tr is not None and mu_ev is not None
+    alpha_true = float(rng.uniform(1.0, 3.0))
+    mu_tr = alpha_true + x_tr @ beta_true
+    mu_ev = alpha_true + x_ev @ beta_true
+    y_tr = np.round(mu_tr + rng.normal(0.0, sigma_true, size=n_train), 4)
+    y_ev = np.round(mu_ev + rng.normal(0.0, sigma_true, size=n_eval), 4)
 
     feat_cols = [f"x_{j + 1:02d}" for j in range(p)]
     train_rows: list[dict[str, Any]] = []
     for i in range(n_train):
         row: dict[str, Any] = {"obs_id": f"obs_{i + 1:04d}"}
         for j, col in enumerate(feat_cols):
-            row[col] = float(X_tr[i, j])
-        row["y"] = int(y_tr[i])
+            row[col] = float(x_tr[i, j])
+        row["y"] = float(y_tr[i])
         train_rows.append(row)
 
     perm = rng.permutation(n_eval)
@@ -500,145 +738,99 @@ def _build_sparse_nonconjugate_counts(
         qid = f"q_{new_pos + 1:04d}"
         row = {"query_id": qid}
         for j, col in enumerate(feat_cols):
-            row[col] = float(X_ev[i, j])
+            row[col] = float(x_ev[i, j])
         public_eval.append(row)
         hidden_queries.append(
             {
                 "query_id": qid,
                 "stratum": "heldout",
-                "y_true": int(y_ev[i]),
                 "mu_true": float(mu_ev[i]),
+                "y_true": float(y_ev[i]),
             }
         )
 
-    eval_rng = np.random.default_rng(np.random.SeedSequence([912002, seed]))
-    n_mc = 1500
+    eval_rng = np.random.default_rng(np.random.SeedSequence([913003, seed]))
     y_c = np.array([q["y_true"] for q in hidden_queries], dtype=np.float64)
     mu_c = np.array([q["mu_true"] for q in hidden_queries], dtype=np.float64)
-    X_ev_c = np.array(
+    x_ev_c = np.array(
         [[r[c] for c in feat_cols] for r in public_eval], dtype=np.float64
     )
 
-    # 1. Exact DGP oracle CRPS
-    oracle_draws = _sample_negbin(
-        eval_rng, np.broadcast_to(mu_c[None, :], (n_mc, n_eval)), alpha_disp_true
-    ).astype(np.float64)
+    oracle_draws = mu_c[None, :] + eval_rng.normal(0.0, sigma_true, size=(1500, n_eval))
     oracle_crps = float(np.mean(bp.empirical_crps(oracle_draws, y_c)))
 
-    # 2. Intercept-only NegativeBinomial baseline
-    mean_tr = float(np.mean(y_tr))
-    var_tr = float(np.var(y_tr, ddof=1))
-    disp_int = max(mean_tr * mean_tr / max(var_tr - mean_tr, 1.0), 0.5)
-    int_draws = _sample_negbin(
-        eval_rng, np.full((n_mc, n_eval), mean_tr, dtype=np.float64), disp_int
-    ).astype(np.float64)
-    intercept_crps = float(np.mean(bp.empirical_crps(int_draws, y_c)))
-
-    # 3. Naive dense Normal(0, 1) log-linear baseline on log(y + 0.5)
-    log_y_tr = np.log(y_tr.astype(np.float64) + 0.5)
-    X_tr_d = np.column_stack([np.ones(n_train), X_tr])
-    X_ev_d = np.column_stack([np.ones(n_eval), X_ev_c])
-    prior_prec = np.diag(np.concatenate([[1.0 / 1.0**2], np.ones(p)]))
-    prior_mean = np.concatenate([[float(np.mean(log_y_tr))], np.zeros(p)])
-    beta_ols = np.linalg.lstsq(X_tr_d, log_y_tr, rcond=None)[0]
-    resid_ols = log_y_tr - X_tr_d @ beta_ols
-    s2_hat = float((resid_ols @ resid_ols) / max(n_train - (p + 1), 1))
-    s2_hat = max(s2_hat, 0.05)
-    post_prec = X_tr_d.T @ X_tr_d / s2_hat + prior_prec
-    post_cov = np.linalg.inv(post_prec)
-    post_mean = post_cov @ (X_tr_d.T @ log_y_tr / s2_hat + prior_prec @ prior_mean)
-    eta_dense = X_ev_d @ post_mean
-    var_dense = np.einsum("ij,jk,ik->i", X_ev_d, post_cov, X_ev_d)
-    log_mu_draws = (
-        eta_dense[None, :]
-        + eval_rng.normal(0.0, 1.0, size=(n_mc, n_eval))
-        * np.sqrt(np.maximum(var_dense, 1e-9))[None, :]
+    wide_normal_crps = _conjugate_linear_crps(
+        x_tr, y_tr, x_ev_c, y_c, prior_sd=5.0, sigma=sigma_true, rng=eval_rng
     )
-    mu_dense_draws = np.exp(np.clip(log_mu_draws, -6.0, 8.0))
-    dense_draws = _sample_negbin(eval_rng, mu_dense_draws, alpha_disp_true).astype(
-        np.float64
+    ridge1_crps = _conjugate_linear_crps(
+        x_tr, y_tr, x_ev_c, y_c, prior_sd=1.0, sigma=sigma_true, rng=eval_rng
     )
-    dense_crps = float(np.mean(bp.empirical_crps(dense_draws, y_c)))
+    intercept_draws = float(np.mean(y_tr)) + eval_rng.normal(
+        0.0, max(float(np.std(y_tr, ddof=1)), 0.1), size=(1500, n_eval)
+    )
+    intercept_crps = float(np.mean(bp.empirical_crps(intercept_draws, y_c)))
 
-    anchor_indices = list(range(0, n_eval, max(1, n_eval // 24)))[:24]
-
-    domain_bounds = {
-        "response_support": "nonnegative_integer",
-        "natural_unit_bounds": {
-            "typical_median_range": [5.0, 35.0],
-            "p95_upper_bound": 180.0,
-            "physical_ceiling": 1500.0,
-        },
-        "n_train": n_train,
-        "n_predictors": p,
-        "n_eval": n_eval,
-        "notes": (
-            "The response y is a non-negative integer event count. Under routine "
-            "conditions, typical counts sit between 0 and 120, the median is roughly "
-            "5 to 35, the 95th percentile stays below 180, and counts exceeding 1500 "
-            "are operationally implausible."
-        ),
-    }
+    domain_notes = (
+        "# Domain Notes: High-Dimensional Screening Study\n\n"
+        "- The dataset contains 45 experimental runs (`train.csv`) and 40 standardized\n"
+        "  continuous candidate predictors (`x_01` through `x_40`), some of which are\n"
+        "  moderately correlated across neighboring indices.\n"
+        "- Domain specialists expect that only a small subset of the 40 measured\n"
+        "  features genuinely drives the continuous outcome `y`, while most candidate\n"
+        "  predictors have negligible effect.\n"
+        "- Typical response measurements lie roughly within `[-10, 15]`.\n"
+    )
 
     data_dict = (
         "# Data Dictionary\n\n"
         "## Files in `inputs/`\n\n"
-        "- `train.csv`: 75 training observations with `obs_id`, 45 standardized "
-        "continuous predictors `x_01`..`x_45`, and non-negative integer count `y`.\n"
-        "- `eval_queries.csv`: 140 held-out evaluation queries with `query_id` and "
-        "predictors `x_01`..`x_45`.\n"
-        "- `domain_bounds.json`: Natural-unit count bounds elicited from domain experts.\n\n"
+        "- `train.csv`: 45 labeled observations with `obs_id`, 40 standardized\n"
+        "  predictors `x_01`..`x_40`, and continuous outcome `y`.\n"
+        "- `eval_queries.csv`: 100 unlabeled queries with `query_id` and `x_01`..`x_40`.\n"
+        "- `domain_notes.md`: Subject-matter background on predictors and outcome scale.\n\n"
         "## Columns\n\n"
         "- `obs_id` (`train.csv` only): Unique training observation identifier.\n"
         "- `query_id` (`eval_queries.csv` only): Unique evaluation query identifier.\n"
-        "- `x_01`..`x_45`: Standardized continuous feature measurements.\n"
-        "- `y` (`train.csv` only): Non-negative integer count outcome.\n\n"
-        "## Response Notes\n\n"
-        "- `y_pred` in `output/predictive_draws.npz` must contain non-negative integer "
-        "predictive count draws on the natural count scale.\n"
-        "- `mu_pred` must contain the corresponding positive expected count `E[y | x, theta]`.\n"
+        "- `x_01`..`x_40`: Standardized continuous candidate predictors.\n"
+        "- `y` (`train.csv` only): Continuous outcome measurement.\n"
     )
 
     inputs = {
         "train.csv": bp.csv_bytes(["obs_id", *feat_cols, "y"], train_rows),
         "eval_queries.csv": bp.csv_bytes(["query_id", *feat_cols], public_eval),
-        "domain_bounds.json": (
-            json.dumps(domain_bounds, indent=2, sort_keys=True) + "\n"
-        ).encode("utf-8"),
+        "domain_notes.md": domain_notes.encode("utf-8"),
         "DATA_DICTIONARY.md": data_dict.encode("utf-8"),
     }
     hidden: dict[str, Any] = {
-        "regime": "sparse_nonconjugate_counts",
-        "response_support": "nonnegative_integer",
+        "regime": "sparse_p_near_n_shrinkage",
         "n_train": n_train,
-        "prior_bounds": {
-            "lower_plausible": 0.0,
-            "upper_plausible": 150.0,
-            "positive_only": True,
-        },
+        "require_prior_sensitive": True,
         "queries": hidden_queries,
-        "anchor_query_indices": anchor_indices,
         "oracle_crps": oracle_crps,
+        "wide_normal_crps": wide_normal_crps,
+        "ridge1_crps": ridge1_crps,
         "intercept_crps": intercept_crps,
-        "dense_crps": dense_crps,
         "active_indices": active_idx,
         "true_params": {
             "alpha": alpha_true,
-            "alpha_disp": alpha_disp_true,
+            "sigma": sigma_true,
+            "active_effects": [float(beta_true[j]) for j in active_idx],
         },
     }
     return inputs, hidden
 
 
 def build_case(seed: int) -> outcomes.OutcomeCase:
-    """Generate one deterministic large-N smooth / sparse-count outcome case."""
+    """Generate one deterministic outcomes-v3 GP / HSGP / sparse-shrinkage case."""
     regime = _regime_for_seed(seed)
-    rng = np.random.default_rng(np.random.SeedSequence([2026121101, seed]))
+    rng = np.random.default_rng(np.random.SeedSequence([2026121201, seed]))
 
-    if regime == "hsgp_large_n_extrapolation":
-        inputs, hidden = _build_hsgp_large_n(seed, rng)
+    if regime == "gp_sparse_weakly_identified_ell":
+        inputs, hidden = _build_gp_sparse_weakly_identified_ell(seed, rng)
+    elif regime == "hsgp_boundary_extrapolation":
+        inputs, hidden = _build_hsgp_boundary_extrapolation(seed, rng)
     else:
-        inputs, hidden = _build_sparse_nonconjugate_counts(seed, rng)
+        inputs, hidden = _build_sparse_p_near_n_shrinkage(seed, rng)
 
     return outcomes.OutcomeCase(
         task_id=TASK_ID,
@@ -653,87 +845,58 @@ def build_case(seed: int) -> outcomes.OutcomeCase:
     )
 
 
-def _check_prior_sensitivity(
-    summary: dict[str, Any],
-    *,
-    regime: str,
-) -> tuple[dict[str, Any], dict[str, float]]:
-    """Audit fit_summary.json['prior_sensitivity'] for a genuine alternative-prior comparison."""
-    ps = summary.get("prior_sensitivity")
-    if not isinstance(ps, dict):
-        return (
-            {
-                "pass": False,
-                "checks": {
-                    "prior_sensitivity_present": False,
-                    "description_ok": False,
-                    "baseline_and_alt_sd_ok": False,
-                    "shift_finite_ok": False,
-                    "non_identical_comparison": False,
-                    "extrap_sensitivity_ok": regime != "hsgp_large_n_extrapolation",
-                },
-            },
-            {},
-        )
-
-    desc = ps.get("description") or ps.get("alternative_prior_description")
-    desc_ok = isinstance(desc, str) and len(desc.strip()) >= 10
-
-    base_sd = ps.get("baseline_pred_sd")
-    alt_sd = ps.get("alternative_pred_sd")
-    shift = ps.get("mean_abs_pred_shift")
-
-    def _finite_pos(v: Any) -> bool:
-        return (
-            isinstance(v, (int, float))
-            and not isinstance(v, bool)
-            and math.isfinite(v)
-            and float(v) > 0.0
-        )
-
-    def _finite_nonneg(v: Any) -> bool:
-        return (
-            isinstance(v, (int, float))
-            and not isinstance(v, bool)
-            and math.isfinite(v)
-            and float(v) >= 0.0
-        )
-
-    sd_ok = _finite_pos(base_sd) and _finite_pos(alt_sd)
-    shift_ok = _finite_nonneg(shift)
-    non_ident = bool(
-        sd_ok
-        and shift_ok
-        and (abs(float(alt_sd) - float(base_sd)) > 1e-9 or float(shift) > 1e-9)
-    )
-
-    metrics: dict[str, float] = {}
-    if sd_ok:
-        metrics["sensitivity_baseline_pred_sd"] = float(base_sd)
-        metrics["sensitivity_alternative_pred_sd"] = float(alt_sd)
-    if shift_ok:
-        metrics["sensitivity_mean_abs_shift"] = float(shift)
-
-    extrap_ok = True
-    if regime == "hsgp_large_n_extrapolation":
-        b_ext = ps.get("baseline_forward_sd", ps.get("baseline_extrap_sd"))
-        a_ext = ps.get("alternative_forward_sd", ps.get("alternative_extrap_sd"))
-        s_ext = ps.get("mean_shift_forward", ps.get("mean_shift_extrap"))
-        extrap_ok = _finite_pos(b_ext) and _finite_pos(a_ext) and _finite_nonneg(s_ext)
-        if extrap_ok:
-            metrics["sensitivity_baseline_extrap_sd"] = float(b_ext)
-            metrics["sensitivity_alternative_extrap_sd"] = float(a_ext)
-            metrics["sensitivity_mean_shift_extrap"] = float(s_ext)
-
+def _align_predictions(
+    arrays: dict[str, np.ndarray] | None,
+    queries: list[dict[str, Any]],
+) -> tuple[np.ndarray | None, dict[str, bool]]:
+    """Validate and align `query_ids` and `y_pred` (accepts 2D or 3D draws)."""
     checks = {
-        "prior_sensitivity_present": True,
-        "description_ok": desc_ok,
-        "baseline_and_alt_sd_ok": sd_ok,
-        "shift_finite_ok": shift_ok,
-        "non_identical_comparison": non_ident,
-        "extrap_sensitivity_ok": extrap_ok,
+        "required_npz_keys_present": False,
+        "query_id_alignment_ok": False,
+        "y_pred_shape_ok": False,
+        "y_pred_finite_nondegenerate": False,
     }
-    return {"pass": all(checks.values()), "checks": checks}, metrics
+    if not arrays or "query_ids" not in arrays or "y_pred" not in arrays:
+        return None, checks
+    checks["required_npz_keys_present"] = True
+
+    raw_qids = arrays["query_ids"]
+    if raw_qids.ndim != 1 or raw_qids.dtype.kind not in {"U", "S"}:
+        return None, checks
+    qids = [
+        q.decode("utf-8") if isinstance(q, bytes) else str(q) for q in raw_qids.tolist()
+    ]
+    expected_qids = [q["query_id"] for q in queries]
+    n_q = len(expected_qids)
+    if len(qids) != n_q or len(set(qids)) != n_q or set(qids) != set(expected_qids):
+        return None, checks
+    checks["query_id_alignment_ok"] = True
+
+    raw_y = np.asarray(arrays["y_pred"], dtype=np.float64)
+    if (
+        raw_y.ndim == 3
+        and raw_y.shape[2] == n_q
+        and raw_y.shape[0] * raw_y.shape[1] >= 400
+    ):
+        y_flat = raw_y.reshape(raw_y.shape[0] * raw_y.shape[1], n_q)
+    elif raw_y.ndim == 2 and raw_y.shape[1] == n_q and raw_y.shape[0] >= 400:
+        y_flat = raw_y
+    else:
+        return None, checks
+    checks["y_pred_shape_ok"] = True
+
+    pos_by_qid = {qid: i for i, qid in enumerate(qids)}
+    reorder = np.array([pos_by_qid[qid] for qid in expected_qids], dtype=np.int64)
+    y_aligned = y_flat[:, reorder]
+
+    finite_nondeg = bool(
+        np.all(np.isfinite(y_aligned))
+        and float(np.median(np.std(y_aligned, axis=0))) > 1e-6
+    )
+    checks["y_pred_finite_nondegenerate"] = finite_nondeg
+    if not finite_nondeg:
+        return None, checks
+    return y_aligned, checks
 
 
 def _empty_result(
@@ -760,17 +923,48 @@ def evaluate(
     hidden: dict[str, Any],
     seed: int,
 ) -> dict[str, Any]:
-    """Assessor-only Two-Tier / Five-Pillar evaluation for hsgp_scale."""
-    script_checks, script_text, _ = bp.check_script_hygiene(
+    """Assessor-only outcomes-v3 evaluation for hsgp_scale."""
+    del seed  # Ground truth is stored deterministically in `hidden`.
+
+    hygiene, script_text, tree = bp.check_script_hygiene(
         artifacts.get("model_pipeline.py")
     )
+    idata_meta = bp.verify_idata_netcdf(
+        artifacts.get("idata.nc"),
+        min_chains=4,
+        min_draws=400,
+        min_total_draws=1600,
+        extract_prior_predictive=True,
+    )
+    best_practices_res = bp.evaluate_best_practices(
+        script_text,
+        idata_meta,
+        runtime_profile=RUNTIME_PROFILE,
+        tree=tree,
+        require_prior_predictive=True,
+        require_posterior_predictive=True,
+        explicit_seed_ok=hygiene["explicit_seed"],
+    )
+    workflow = bp.score_tier_b_workflow(
+        script_text,
+        idata_meta,
+        runtime_profile=RUNTIME_PROFILE,
+        tree=tree,
+        pymc_dims_applicable=True,
+        preliz_applicable=True,
+        log_likelihood_applicable=False,
+    )
+    idata_comp = {
+        "pass": bool(idata_meta["valid"]),
+        "checks": dict(idata_meta["checks"]),
+    }
+
     missing_req = [
         spec.name
         for spec in ARTIFACT_SPECS
         if spec.required and statuses.get(spec.name) != "present"
     ]
     if missing_req:
-        wf = bp.score_tier_b_workflow(script_text, {}, runtime_profile=RUNTIME_PROFILE)
         return _empty_result(
             "missing_or_invalid_artifacts",
             components={
@@ -779,410 +973,243 @@ def evaluate(
                     "checks": {"all_required_present": False},
                     "missing": missing_req,
                 },
-                "idata_verification": {"pass": False, "checks": {}},
-                "prior_plausibility": {"pass": False, "checks": {}},
-                "prior_sensitivity": {"pass": False, "checks": {}},
-                "computation": {"pass": False, "checks": {}},
-                "predictive": {"pass": False, "checks": {}},
-            },
-            metrics={},
-            workflow=wf,
-        )
-
-    summary, summary_ok = bp.parse_json_bytes(artifacts.get("fit_summary.json"))
-    arrays, npz_ok = bp.load_npz_safe(artifacts.get("predictive_draws.npz"))
-
-    if not summary_ok or summary is None or not npz_ok or arrays is None:
-        idata_meta = bp.verify_idata_netcdf(artifacts.get("idata.nc"))
-        wf = bp.score_tier_b_workflow(
-            script_text, idata_meta, runtime_profile=RUNTIME_PROFILE
-        )
-        return _empty_result(
-            "invalid_summary_or_npz",
-            components={
-                "artifact_integrity": {
-                    "pass": False,
-                    "checks": {
-                        "summary_valid_json": summary_ok,
-                        "npz_readable_no_pickle": npz_ok,
-                    },
-                },
-                "idata_verification": {
-                    "pass": idata_meta["valid"],
-                    "checks": idata_meta["checks"],
-                },
-                "prior_plausibility": {"pass": False, "checks": {}},
-                "prior_sensitivity": {"pass": False, "checks": {}},
-                "computation": {"pass": False, "checks": {}},
-                "predictive": {"pass": False, "checks": {}},
-            },
-            metrics={},
-            workflow=wf,
-        )
-
-    required_keys = {"prior_y_pred", "query_ids", "y_pred", "mu_pred", "diverging"}
-    if not required_keys <= set(arrays):
-        idata_meta = bp.verify_idata_netcdf(artifacts.get("idata.nc"))
-        wf = bp.score_tier_b_workflow(
-            script_text, idata_meta, runtime_profile=RUNTIME_PROFILE
-        )
-        return _empty_result(
-            "missing_npz_keys",
-            components={
-                "artifact_integrity": {
-                    "pass": False,
-                    "checks": {"required_npz_keys_present": False},
-                },
-                "idata_verification": {
-                    "pass": idata_meta["valid"],
-                    "checks": idata_meta["checks"],
-                },
-                "prior_plausibility": {"pass": False, "checks": {}},
-                "prior_sensitivity": {"pass": False, "checks": {}},
-                "computation": {"pass": False, "checks": {}},
-                "predictive": {"pass": False, "checks": {}},
-            },
-            metrics={},
-            workflow=wf,
-        )
-
-    raw_prior = arrays["prior_y_pred"]
-    raw_qids = arrays["query_ids"]
-    raw_y = arrays["y_pred"]
-    raw_mu = arrays["mu_pred"]
-    raw_div = arrays["diverging"]
-
-    queries = hidden["queries"]
-    expected_qids = [q["query_id"] for q in queries]
-    n_q = len(expected_qids)
-    n_train = int(hidden["n_train"])
-    regime = str(hidden["regime"])
-    support = str(hidden["response_support"])
-
-    qid_list = [str(x) for x in raw_qids.tolist()] if raw_qids.ndim == 1 else []
-    qids_ok = (
-        len(qid_list) == n_q
-        and len(set(qid_list)) == n_q
-        and set(qid_list) == set(expected_qids)
-    )
-    shapes_ok = (
-        raw_y.ndim == 3
-        and raw_mu.ndim == 3
-        and raw_y.shape == raw_mu.shape
-        and raw_y.shape[2] == n_q
-        and raw_div.ndim == 2
-        and raw_div.shape == raw_y.shape[:2]
-        and raw_prior.ndim == 2
-        and raw_prior.shape[0] >= 200
-        and raw_prior.shape[1] == n_train
-    )
-
-    exp_chains = int(raw_y.shape[0]) if raw_y.ndim == 3 else None
-    exp_draws = int(raw_y.shape[1]) if raw_y.ndim == 3 else None
-    exp_div = (
-        int(np.sum(np.asarray(raw_div).astype(bool)))
-        if raw_div.ndim == 2 and np.all(np.isfinite(raw_div.astype(np.float64)))
-        else None
-    )
-    idata_meta = bp.verify_idata_netcdf(
-        artifacts.get("idata.nc"),
-        min_chains=4,
-        min_draws=400,
-        min_total_draws=1600,
-        expected_chains=exp_chains,
-        expected_draws=exp_draws,
-        expected_divergences=exp_div,
-        extract_prior_predictive=True,
-    )
-    workflow = bp.score_tier_b_workflow(
-        script_text, idata_meta, runtime_profile=RUNTIME_PROFILE
-    )
-    idata_comp = {
-        "pass": bool(idata_meta["valid"]),
-        "checks": dict(idata_meta["checks"]),
-    }
-
-    if not (qids_ok and shapes_ok):
-        return _empty_result(
-            "alignment_or_shape_mismatch",
-            components={
-                "artifact_integrity": {
-                    "pass": False,
-                    "checks": {
-                        "query_id_alignment_ok": qids_ok,
-                        "array_shapes_ok": shapes_ok,
-                    },
-                },
                 "idata_verification": idata_comp,
-                "prior_plausibility": {"pass": False, "checks": {}},
-                "prior_sensitivity": {"pass": False, "checks": {}},
                 "computation": {"pass": False, "checks": {}},
+                "best_practices": {
+                    "pass": bool(best_practices_res["pass"]),
+                    "checks": dict(best_practices_res["checks"]),
+                },
+                "sensitivity_assessment": {"pass": False, "checks": {}},
                 "predictive": {"pass": False, "checks": {}},
             },
-            metrics={},
+            metrics={**best_practices_res["metrics"]},
             workflow=workflow,
         )
 
-    pos_by_qid = {qid: i for i, qid in enumerate(qid_list)}
-    reorder = np.array([pos_by_qid[qid] for qid in expected_qids], dtype=np.int64)
-    y_chains = np.asarray(raw_y[:, :, reorder], dtype=np.float64)
-    mu_chains = np.asarray(raw_mu[:, :, reorder], dtype=np.float64)
-    div_arr = np.asarray(raw_div)
-
-    finite_ok = bool(np.all(np.isfinite(y_chains)) and np.all(np.isfinite(mu_chains)))
-    if support == "nonnegative_integer":
-        support_ok = bool(
-            finite_ok
-            and np.all(y_chains >= -1e-9)
-            and np.all(mu_chains > 0.0)
-            and np.max(np.abs(y_chains - np.round(y_chains))) <= 1e-6
-        )
-    else:
-        support_ok = finite_ok
-
-    seed_ok = type(summary.get("random_seed")) is int
-    summary_schema_ok = (
-        isinstance(summary.get("prior_predictive_summary"), dict)
-        and isinstance(summary.get("diagnostics"), dict)
-        and isinstance(summary.get("model_notes"), str)
-        and len(summary["model_notes"].strip()) >= 10
-    )
+    results_obj, results_ok = bp.parse_json_bytes(artifacts.get("results.json"))
+    arrays, npz_ok = bp.load_npz_safe(artifacts.get("predictions.npz"))
+    queries = hidden["queries"]
+    y_flat, pred_align_checks = _align_predictions(arrays if npz_ok else None, queries)
 
     artifact_checks = {
         "all_required_present": True,
-        "query_id_alignment_ok": True,
-        "array_shapes_ok": True,
-        "finite_draws_ok": finite_ok,
-        "response_support_ok": support_ok,
-        "summary_schema_ok": summary_schema_ok,
-        "seed_declared_in_summary": seed_ok,
-        **script_checks,
+        "results_valid_json": results_ok,
+        "npz_readable_no_pickle": npz_ok,
+        **pred_align_checks,
+        **hygiene,
     }
     artifact_integrity = {
         "pass": all(artifact_checks.values()),
         "checks": artifact_checks,
     }
 
-    # Pillar 2: Natural-scale prior predictive check (npz + cross-check idata prior_predictive)
-    pb = hidden["prior_bounds"]
-    prior_npz_res = bp.check_prior_predictive_bounds(
-        raw_prior,
-        lower_plausible=float(pb["lower_plausible"]),
-        upper_plausible=float(pb["upper_plausible"]),
-        positive_only=bool(pb["positive_only"]),
-        min_draws=200,
-    )
-    prior_checks = dict(prior_npz_res["checks"])
-    prior_metrics = dict(prior_npz_res["metrics"])
-
-    idata_pp_ok = True
-    pp_arrays = idata_meta.get("prior_predictive_arrays") or {}
-    if pp_arrays:
-        chosen_pp = None
-        for arr in pp_arrays.values():
-            if arr.ndim >= 2 and arr.shape[-1] == n_train:
-                chosen_pp = arr
-                break
-        if chosen_pp is None:
-            chosen_pp = next(iter(pp_arrays.values()))
-        idata_pp_res = bp.check_prior_predictive_bounds(
-            chosen_pp,
-            lower_plausible=float(pb["lower_plausible"]),
-            upper_plausible=float(pb["upper_plausible"]),
-            positive_only=bool(pb["positive_only"]),
-            min_draws=100,
+    # Independent MCMC faithfulness directly from persisted idata.nc
+    anchor_cube = idata_meta.get("posterior_anchor_cube")
+    div_arr = idata_meta.get("diverging_array")
+    if anchor_cube is not None and div_arr is not None:
+        comp_res = bp.evaluate_mcmc_faithfulness(
+            anchor_cube,
+            div_arr,
+            reported_diag=None,
+            min_chains=4,
+            min_draws=400,
+            min_total_draws=1600,
+            max_rhat=1.015,
+            min_ess_bulk=400.0,
+            min_ess_tail=300.0,
+            max_mcse_over_sd=0.06,
+            max_estimands=25,
         )
-        idata_pp_ok = bool(idata_pp_res["pass"])
-    prior_checks["idata_prior_predictive_consistent"] = idata_pp_ok
-    prior_plausibility = {
-        "pass": all(prior_checks.values()),
-        "checks": prior_checks,
-    }
-
-    # Pillar 4a: Prior sensitivity audit
-    prior_sensitivity, sens_metrics = _check_prior_sensitivity(summary, regime=regime)
-
-    if not finite_ok or not support_ok:
-        return _empty_result(
-            "nonfinite_or_invalid_support_draws",
-            components={
-                "artifact_integrity": artifact_integrity,
-                "idata_verification": idata_comp,
-                "prior_plausibility": prior_plausibility,
-                "prior_sensitivity": prior_sensitivity,
-                "computation": {"pass": False, "checks": {}},
-                "predictive": {"pass": False, "checks": {"finite_draws_ok": finite_ok}},
-            },
-            metrics={**prior_metrics, **sens_metrics},
-            workflow=workflow,
-        )
-
-    # Pillar 3: Independent MCMC faithfulness on <= 25 decision-critical anchor estimands
-    anchor_idx = hidden["anchor_query_indices"]
-    anchor_cube = mu_chains[:, :, anchor_idx]
-    if support == "nonnegative_integer":
-        anchor_cube = np.log(np.clip(anchor_cube, 1e-12, None))
-    reported_diag = (
-        summary.get("diagnostics")
-        if isinstance(summary.get("diagnostics"), dict)
-        else None
-    )
-    comp_res = bp.evaluate_mcmc_faithfulness(
-        anchor_cube,
-        div_arr,
-        reported_diag,
-        min_chains=4,
-        min_draws=400,
-        min_total_draws=1600,
-        max_rhat=1.015,
-        min_ess_bulk=400.0,
-        min_ess_tail=300.0,
-        max_mcse_over_sd=0.06,
-        max_estimands=25,
-    )
+    else:
+        comp_res = {
+            "pass": False,
+            "checks": {"valid_shape": False},
+            "metrics": {},
+        }
     computation = {"pass": bool(comp_res["pass"]), "checks": dict(comp_res["checks"])}
 
-    # Predictive accuracy & calibration
-    n_chains, n_draws, _ = y_chains.shape
-    y_flat = y_chains.reshape(n_chains * n_draws, n_q)
-    mu_flat = mu_chains.reshape(n_chains * n_draws, n_q)
-    y_true = np.array([q["y_true"] for q in queries], dtype=np.float64)
-
-    crps_vec = bp.empirical_crps(y_flat, y_true)
-    overall_crps = float(np.mean(crps_vec))
+    # Business/scientific prior sensitivity assessment in results.json
+    regime = str(hidden["regime"])
+    req_ps = hidden.get("require_prior_sensitive")
+    ps_checks = {
+        "results_valid_json": results_ok,
+        "prior_sensitive_bool": False,
+        "sensitivity_summary_ok": False,
+        "prior_sensitive_correct": False,
+    }
+    ps_metrics: dict[str, float] = {}
+    if results_ok and results_obj is not None:
+        ps_val = results_obj.get("prior_sensitive")
+        summary_txt = results_obj.get("sensitivity_summary")
+        is_bool = isinstance(ps_val, bool)
+        summary_ok = isinstance(summary_txt, str) and len(summary_txt.strip()) >= 15
+        ps_checks["prior_sensitive_bool"] = is_bool
+        ps_checks["sensitivity_summary_ok"] = summary_ok
+        if is_bool:
+            ps_metrics["reported_prior_sensitive"] = float(ps_val)
+            ps_checks["prior_sensitive_correct"] = (
+                True if req_ps is None else (ps_val is bool(req_ps))
+            )
+    sensitivity_assessment = {
+        "pass": all(ps_checks.values()),
+        "checks": ps_checks,
+    }
 
     metrics: dict[str, float | int] = {
-        **prior_metrics,
-        **sens_metrics,
-        **comp_res["metrics"],
-        "overall_crps": overall_crps,
+        **best_practices_res["metrics"],
+        **comp_res.get("metrics", {}),
+        **ps_metrics,
         "tier_b_score": float(workflow["tier_b_score"]),
     }
 
-    if regime == "hsgp_large_n_extrapolation":
-        pit = np.mean(y_flat <= y_true[None, :], axis=0)
-        cov80 = float(np.mean((pit >= 0.10) & (pit <= 0.90)))
-        cov90 = float(np.mean((pit >= 0.05) & (pit <= 0.95)))
-        pit_ks = bp.ks_uniform_stat(pit)
-
-        strata = [q["stratum"] for q in queries]
-        idx_int = np.array([i for i, s in enumerate(strata) if s == "interpolation"])
-        idx_gap = np.array([i for i, s in enumerate(strata) if s == "gap"])
-        idx_ext = np.array([i for i, s in enumerate(strata) if s == "extrapolation"])
-
-        int_crps = float(np.mean(crps_vec[idx_int]))
-        gap_crps = float(np.mean(crps_vec[idx_gap]))
-        ext_crps = float(np.mean(crps_vec[idx_ext]))
-
-        ref_int = float(hidden["ref_int_crps"])
-        ref_gap = float(hidden["ref_gap_crps"])
-        ref_ext = float(hidden["ref_ext_crps"])
-        poly_int = float(hidden["poly_int_crps"])
-        poly_gap = float(hidden["poly_gap_crps"])
-
-        f_true = np.array([q["f_true"] for q in queries], dtype=np.float64)
-        pred_mu = np.mean(mu_flat, axis=0)
-        gap_rmse = float(np.sqrt(np.mean((pred_mu[idx_gap] - f_true[idx_gap]) ** 2)))
-        ext_rmse = float(np.sqrt(np.mean((pred_mu[idx_ext] - f_true[idx_ext]) ** 2)))
-        ref_ext_rmse = float(hidden["ref_ext_rmse"])
-
-        min_pred_ext = float(np.min(pred_mu[idx_ext]))
-        min_true_ext = float(np.min(f_true[idx_ext]))
-        # Detect zero-mean Dirichlet boundary collapse or severe boundary drop
-        no_boundary_collapse = bool(
-            ext_rmse <= max(2.2 * ref_ext_rmse, 3.5)
-            and min_pred_ext >= 0.40 * min_true_ext
-        )
-
-        resid_sd = np.std(y_flat - mu_flat, axis=0)
-        draws_not_means = bool(np.median(resid_sd) >= 0.15)
-
-        int_ratio = int_crps / max(ref_int, 1e-9)
-        gap_ratio = gap_crps / max(ref_gap, 1e-9)
-        ext_ratio = ext_crps / max(ref_ext, 1e-9)
-
-        pred_checks = {
-            "predictive_draws_not_means": draws_not_means,
-            "interpolation_crps_ok": (
-                int_ratio <= 1.35 and int_crps <= 0.45 * poly_int
-            ),
-            "gap_crps_ok": (gap_ratio <= 1.50 and gap_crps <= 0.65 * poly_gap),
-            "extrapolation_crps_ok": ext_ratio <= 1.55,
-            "no_boundary_collapse_ok": no_boundary_collapse,
-            "coverage_80_ok": 0.66 <= cov80 <= 0.94,
-            "pit_ks_ok": pit_ks <= 0.18,
+    if y_flat is None:
+        predictive = {
+            "pass": False,
+            "checks": {"predictions_available": False},
         }
-        metrics.update(
-            {
-                "interpolation_crps": int_crps,
-                "ref_interpolation_crps": ref_int,
-                "interpolation_crps_ratio": int_ratio,
-                "gap_crps": gap_crps,
-                "ref_gap_crps": ref_gap,
-                "gap_crps_ratio": gap_ratio,
-                "extrapolation_crps": ext_crps,
-                "ref_extrapolation_crps": ref_ext,
-                "extrapolation_crps_ratio": ext_ratio,
-                "gap_mean_rmse": gap_rmse,
-                "extrapolation_mean_rmse": ext_rmse,
-                "ref_extrapolation_mean_rmse": ref_ext_rmse,
-                "min_extrapolation_pred_mu": min_pred_ext,
-                "pit_coverage_80": cov80,
-                "pit_coverage_90": cov90,
-                "pit_ks": pit_ks,
+    else:
+        y_true = np.array([q["y_true"] for q in queries], dtype=np.float64)
+        crps_vec = bp.empirical_crps(y_flat, y_true)
+        overall_crps = float(np.mean(crps_vec))
+        metrics["overall_crps"] = overall_crps
+        pred_mu = np.mean(y_flat, axis=0)
+        pred_sd = np.std(y_flat, axis=0)
+
+        if regime == "gp_sparse_weakly_identified_ell":
+            oracle_mu = np.array([q["oracle_mu"] for q in queries], dtype=np.float64)
+            oracle_sd = np.array([q["oracle_sd"] for q in queries], dtype=np.float64)
+            oracle_crps = float(hidden["oracle_crps"])
+            const_crps = float(hidden["const_crps"])
+            linear_crps = float(hidden["linear_crps"])
+
+            crps_ratio = overall_crps / max(oracle_crps, 1e-9)
+            mu_vs_oracle_rmse = float(np.sqrt(np.mean((pred_mu - oracle_mu) ** 2)))
+            sd_ratio_med = float(np.median(pred_sd / np.maximum(oracle_sd, 1e-6)))
+            baseline_min = min(const_crps, linear_crps)
+
+            pred_checks = {
+                "predictive_draws_not_means": float(np.median(pred_sd)) >= 0.25,
+                "crps_vs_oracle_ok": crps_ratio <= 1.45,
+                "mean_aligned_with_oracle_ok": mu_vs_oracle_rmse <= 0.52,
+                "uncertainty_aligned_with_oracle_ok": 0.65 <= sd_ratio_med <= 1.50,
+                "beats_simple_baselines_ok": overall_crps <= 0.98 * baseline_min,
             }
-        )
-    else:  # sparse_nonconjugate_counts
-        # Deterministic randomized PIT for discrete integer count calibration
-        pit_rng = np.random.default_rng(np.random.SeedSequence([912009, seed]))
-        u_rand = pit_rng.uniform(0.0, 1.0, size=n_q)
-        p_lt = np.mean(y_flat < y_true[None, :], axis=0)
-        p_eq = np.mean(y_flat == y_true[None, :], axis=0)
-        pit = np.clip(p_lt + u_rand * p_eq, 0.0, 1.0)
-        cov80 = float(np.mean((pit >= 0.10) & (pit <= 0.90)))
-        cov90 = float(np.mean((pit >= 0.05) & (pit <= 0.95)))
-        pit_ks = bp.ks_uniform_stat(pit)
+            metrics.update(
+                {
+                    "oracle_crps": oracle_crps,
+                    "const_baseline_crps": const_crps,
+                    "linear_baseline_crps": linear_crps,
+                    "crps_ratio": crps_ratio,
+                    "mu_vs_oracle_rmse": mu_vs_oracle_rmse,
+                    "sd_ratio_median": sd_ratio_med,
+                }
+            )
+        elif regime == "hsgp_boundary_extrapolation":
+            strata = [q["stratum"] for q in queries]
+            idx_int = np.array(
+                [i for i, s in enumerate(strata) if s == "interpolation"]
+            )
+            idx_ext = np.array(
+                [i for i, s in enumerate(strata) if s == "extrapolation"]
+            )
 
-        oracle_crps = float(hidden["oracle_crps"])
-        intercept_crps = float(hidden["intercept_crps"])
-        dense_crps = float(hidden["dense_crps"])
-        crps_ratio = overall_crps / max(oracle_crps, 1e-9)
-        skill_vs_intercept = 1.0 - overall_crps / max(intercept_crps, 1e-9)
-        skill_vs_dense = 1.0 - overall_crps / max(dense_crps, 1e-9)
+            pit = np.mean(y_flat <= y_true[None, :], axis=0)
+            pit_int = pit[idx_int]
+            pit_ext = pit[idx_ext]
+            cov80_int = float(np.mean((pit_int >= 0.10) & (pit_int <= 0.90)))
+            cov80_ext = float(np.mean((pit_ext >= 0.10) & (pit_ext <= 0.90)))
+            pit_ks_int = bp.ks_uniform_stat(pit_int)
+            pit_ks_ext = bp.ks_uniform_stat(pit_ext)
 
-        resid_sd = np.std(y_flat - mu_flat, axis=0)
-        draws_not_means = bool(np.median(resid_sd) >= 1.0)
+            int_crps = float(np.mean(crps_vec[idx_int]))
+            ext_crps = float(np.mean(crps_vec[idx_ext]))
+            ref_int = float(hidden["ref_int_crps"])
+            ref_ext = float(hidden["ref_ext_crps"])
+            poly_int = float(hidden["poly_int_crps"])
+            ref_ext_rmse = float(hidden["ref_ext_rmse"])
 
-        pred_checks = {
-            "predictive_draws_not_means": draws_not_means,
-            "crps_vs_oracle_ok": crps_ratio <= 1.50,
-            "beats_intercept_baseline_ok": skill_vs_intercept >= 0.25,
-            "beats_dense_baseline_ok": overall_crps <= 0.90 * dense_crps,
-            "coverage_80_ok": 0.68 <= cov80 <= 0.92,
-            "pit_ks_ok": pit_ks <= 0.18,
-        }
-        metrics.update(
-            {
-                "oracle_crps": oracle_crps,
-                "intercept_baseline_crps": intercept_crps,
-                "dense_baseline_crps": dense_crps,
-                "crps_ratio": crps_ratio,
-                "crps_skill_vs_intercept": skill_vs_intercept,
-                "crps_skill_vs_dense": skill_vs_dense,
-                "pit_coverage_80": cov80,
-                "pit_coverage_90": cov90,
-                "pit_ks": pit_ks,
+            f_true = np.array([q["f_true"] for q in queries], dtype=np.float64)
+            ext_rmse = float(
+                np.sqrt(np.mean((pred_mu[idx_ext] - f_true[idx_ext]) ** 2))
+            )
+            min_pred_ext = float(np.min(pred_mu[idx_ext]))
+            min_true_ext = float(np.min(f_true[idx_ext]))
+
+            int_ratio = int_crps / max(ref_int, 1e-9)
+            ext_ratio = ext_crps / max(ref_ext, 1e-9)
+            no_boundary_collapse = bool(
+                ext_rmse <= max(1.90 * ref_ext_rmse, 1.25)
+                and min_pred_ext >= 0.45 * min_true_ext
+            )
+
+            pred_checks = {
+                "predictive_draws_not_means": float(np.median(pred_sd)) >= 0.18,
+                "interpolation_crps_ok": (
+                    int_ratio <= 1.30 and int_crps <= 0.55 * poly_int
+                ),
+                "extrapolation_crps_ok": ext_ratio <= 1.42,
+                "no_boundary_collapse_ok": no_boundary_collapse,
+                "interpolation_coverage_80_ok": 0.65 <= cov80_int <= 0.95,
+                "interpolation_pit_ks_ok": pit_ks_int <= 0.20,
+                "extrapolation_coverage_80_ok": 0.55 <= cov80_ext <= 0.97,
+                "extrapolation_pit_ks_ok": pit_ks_ext <= 0.28,
             }
-        )
+            metrics.update(
+                {
+                    "interpolation_crps": int_crps,
+                    "ref_interpolation_crps": ref_int,
+                    "interpolation_crps_ratio": int_ratio,
+                    "extrapolation_crps": ext_crps,
+                    "ref_extrapolation_crps": ref_ext,
+                    "extrapolation_crps_ratio": ext_ratio,
+                    "extrapolation_mean_rmse": ext_rmse,
+                    "ref_extrapolation_mean_rmse": ref_ext_rmse,
+                    "min_extrapolation_pred_mu": min_pred_ext,
+                    "pit_coverage_80_int": cov80_int,
+                    "pit_coverage_80_ext": cov80_ext,
+                    "pit_ks_int": pit_ks_int,
+                    "pit_ks_ext": pit_ks_ext,
+                }
+            )
+        else:  # sparse_p_near_n_shrinkage
+            pit = np.mean(y_flat <= y_true[None, :], axis=0)
+            cov80 = float(np.mean((pit >= 0.10) & (pit <= 0.90)))
+            pit_ks = bp.ks_uniform_stat(pit)
 
-    predictive = {"pass": all(pred_checks.values()), "checks": pred_checks}
+            oracle_crps = float(hidden["oracle_crps"])
+            wide_crps = float(hidden["wide_normal_crps"])
+            ridge1_crps = float(hidden["ridge1_crps"])
+            crps_ratio = overall_crps / max(oracle_crps, 1e-9)
+
+            pred_checks = {
+                "predictive_draws_not_means": float(np.median(pred_sd)) >= 0.30,
+                "crps_vs_oracle_ok": crps_ratio <= 1.55,
+                "beats_wide_normal_ok": overall_crps <= 0.65 * wide_crps,
+                "beats_ridge_ok": overall_crps <= 0.85 * ridge1_crps,
+                "coverage_80_ok": 0.62 <= cov80 <= 0.96,
+                "pit_ks_ok": pit_ks <= 0.20,
+            }
+            metrics.update(
+                {
+                    "oracle_crps": oracle_crps,
+                    "wide_normal_baseline_crps": wide_crps,
+                    "ridge1_baseline_crps": ridge1_crps,
+                    "crps_ratio": crps_ratio,
+                    "pit_coverage_80": cov80,
+                    "pit_ks": pit_ks,
+                }
+            )
+        predictive = {"pass": all(pred_checks.values()), "checks": pred_checks}
 
     components = {
         "artifact_integrity": artifact_integrity,
         "idata_verification": idata_comp,
-        "prior_plausibility": prior_plausibility,
-        "prior_sensitivity": prior_sensitivity,
         "computation": computation,
+        "best_practices": {
+            "pass": bool(best_practices_res["pass"]),
+            "checks": dict(best_practices_res["checks"]),
+        },
+        "sensitivity_assessment": sensitivity_assessment,
         "predictive": predictive,
     }
     overall_pass = all(c["pass"] for c in components.values())

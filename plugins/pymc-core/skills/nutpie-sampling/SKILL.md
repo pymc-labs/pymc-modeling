@@ -43,4 +43,7 @@ before configuring backends or adaptation options (`import nutpie; print(nutpie.
 
 ## References
 
+Read the reference only if you need compilation debugging or custom mass-matrix
+adaptation options:
+
 - [Backends, mass-matrix adaptation, and troubleshooting](references/nutpie-workflows.md)

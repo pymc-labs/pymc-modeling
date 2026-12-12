@@ -12,3 +12,4 @@ Route Bayesian marketing analytics tasks to the matching domain skill:
 1. **Check version pins first:** PyMC-Marketing `1.3–1.5` requires PyMC `>=6.4.0,<6.5.0`, `pymc-extras >=0.16.0,<0.17.0`, and ArviZ `>=1.2,<2.0` (`1.2.0` pinned PyMC `>=6.3.1,<6.4.0`). Inspect installed versions and signatures before generating code; never override environment pins without user confirmation.
 2. **Validate domain assumptions:** Check prior predictive ROAS/saturation scales, convergence diagnostics, and business constraints before recommending budget shifts or CLV forecasts.
 3. **Separate observational fit from causal claims:** State DAG assumptions explicitly and calibrate MMM attribution with lift tests/experiments whenever available.
+4. **Read selectively:** Load only the primary skill for the task and read at most 1–2 directly relevant reference files; consult cross-skills only when explicitly needed.

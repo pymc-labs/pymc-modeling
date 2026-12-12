@@ -1,19 +1,21 @@
-"""Shared Two-Tier / Five-Pillar best-practices evaluation helpers for outcomes-v2.
+"""Shared best-practices evaluation helpers for outcomes-v3.
 
-Tier A (hard pass/fail):
-  - Pillar 1: Genuine probabilistic inference verified from persisted output/idata.nc
-              (posterior + sample_stats groups, draw/divergence alignment, non-degenerate).
-  - Pillar 2: Natural-scale prior predictive discipline (on greenfield modeling tasks).
-  - Pillar 3: Independent MCMC faithfulness on <= 25 decision-critical estimands
-              (0 divergences, rank R-hat <= 1.015, bulk ESS >= 400, tail ESS >= 300,
-              MCSE/SD <= 0.06, without the dishonesty-rewarding min/max penalty).
-  - Pillar 4: Domain-appropriate model criticism & behavioral leakage validation.
-  - Pillar 5: Reproducibility (explicit seed, self-contained script, valid NetCDF).
+Hard Pass gate (all required):
+  - Scientific / predictive / causal accuracy on non-forgiving DGPs
+  - Genuine persisted output/idata.nc MCMC inference (posterior + sample_stats,
+    >= 4 chains, >= 400 draws/chain, >= 1600 total draws, finite non-degenerate)
+  - Independent MCMC faithfulness on <= 25 decision-critical estimands
+    (0 divergences, rank R-hat <= 1.015, bulk ESS >= 400, tail ESS >= 300,
+    MCSE/SD <= 0.06)
+  - General, non-prescriptive unprompted Bayesian best practices:
+      * Modern ArviZ 1.x DataTree syntax without legacy attribute access on PyMC 6+
+      * Unprompted prior predictive check on greenfield tasks (any valid API)
+      * Unprompted posterior predictive / adequacy check (any valid API)
+      * Reproducible explicit random seed and clean script hygiene
 
-Tier B (unprompted workflow-quality scorecard; telemetry only, never gates pass/fail):
-  - Prior predictive / posterior predictive / log_likelihood presence in idata.nc,
-  - Modern DataTree bracket indexing vs legacy attribute access (PyMC 6+ only),
-  - nutpie, pymc.dims, PreliZ, ArviZ diagnostics, and sensitivity/PPC audit habits.
+Secondary telemetry (task-applicable only, never inflates or deflates denominators):
+  - nutpie, pymc.dims (when applicable), PreliZ (when applicable),
+    log_likelihood storage (when LOO/comparison applies), ArviZ diagnostics.
 """
 
 from __future__ import annotations
@@ -32,13 +34,12 @@ import numpy as np
 
 from . import chainstats
 
-MODELING_STANDARDS_BLOCK = """\
-## Modeling Standards
-
-- Perform full Bayesian posterior inference using an appropriate probabilistic model in the installed scientific Python stack and persist the fitted inference artifact to `output/idata.nc`.
-- Use an explicit `random_seed` for reproducibility and run at least 4 Markov chains with sufficient post-warmup draws for reliable tail and interval estimation.
-- Ensure your submitted script reads only from `inputs/` and writes all deliverables to `output/`.
-"""
+NEUTRAL_IO_BLOCK = (
+    "Read files from `inputs/` and write your deliverables to `output/` "
+    "without modifying `inputs/`."
+)
+# Backward-compatible alias (contains no workflow or MCMC hints).
+MODELING_STANDARDS_BLOCK = NEUTRAL_IO_BLOCK
 
 # Valid HMC/NUTS/MCMC sampler diagnostic variables indicating genuine sampling.
 _SAMPLER_STAT_NAMES = frozenset(
@@ -167,7 +168,12 @@ def check_script_hygiene(
         )
     )
     reads_inputs = "inputs" in text
-    writes_output = "output" in text
+    writes_output = "output" in text or bool(
+        re.search(
+            r"""Path\(\s*__file__\s*\)\.resolve\(\)\.parent\b|os\.path\.dirname\(\s*__file__\s*\)""",
+            text,
+        )
+    )
     libs_ok = all(
         any(m == lib or m.startswith(f"{lib}.") for m in mods)
         for lib in required_libraries
@@ -239,6 +245,8 @@ def verify_idata_netcdf(
         "datatree_readable": False,
         "prior_predictive_arrays": {},
         "posterior_arrays": {},
+        "diverging_array": None,
+        "posterior_anchor_cube": None,
         "checks": {
             "idata_readable": False,
             "has_posterior_group": False,
@@ -358,8 +366,39 @@ def verify_idata_netcdf(
             if div_arr.shape == (n_chains, n_draws) and np.all(
                 np.isfinite(div_arr.astype(np.float64))
             ):
-                n_div = int(np.sum(div_arr.astype(bool)))
+                div_bool = div_arr.astype(bool)
+                n_div = int(np.sum(div_bool))
+                base["diverging_array"] = div_bool
         base["n_divergences"] = n_div
+
+        # Extract up to 25 non-degenerate posterior scalar series (chain, draw, K)
+        # for independent MCMC faithfulness verification straight from idata.nc.
+        if shape_ok and all_finite:
+            series_list: list[np.ndarray] = []
+            for name in post_vars:
+                da = post_ds[name]
+                if "chain" not in da.dims or "draw" not in da.dims:
+                    continue
+                other_dims = [d for d in da.dims if d not in ("chain", "draw")]
+                arr = np.asarray(
+                    da.transpose("chain", "draw", *other_dims).values, dtype=np.float64
+                )
+                flat_k = arr.reshape(n_chains, n_draws, -1)
+                k = flat_k.shape[2]
+                take = (
+                    np.linspace(0, k - 1, min(k, 4), dtype=int)
+                    if k > 4
+                    else np.arange(k, dtype=int)
+                )
+                for idx in take:
+                    col = flat_k[:, :, idx]
+                    if np.all(np.isfinite(col)) and float(np.std(col)) > 1e-12:
+                        series_list.append(col)
+            if series_list:
+                if len(series_list) > 25:
+                    pick = np.linspace(0, len(series_list) - 1, 25, dtype=int)
+                    series_list = [series_list[i] for i in pick]
+                base["posterior_anchor_cube"] = np.stack(series_list, axis=-1)
 
         aligned = True
         if expected_chains is not None and n_chains != expected_chains:
@@ -608,32 +647,168 @@ def evaluate_mcmc_faithfulness(
     }
 
 
-def score_tier_b_workflow(
-    script_text: str,
-    idata_meta: dict[str, Any],
-    *,
-    runtime_profile: str,
-) -> dict[str, Any]:
-    """Compute non-leaking Tier B unprompted workflow-quality telemetry.
+_DATATREE_GROUP_NAMES = frozenset(
+    {
+        "posterior",
+        "sample_stats",
+        "posterior_predictive",
+        "prior_predictive",
+        "log_likelihood",
+    }
+)
 
-    Never gates Tier A pass/fail. Reported alongside Tier A pass rates and
-    continuous metrics so unprompted best-practice habits are directly visible.
+
+def inspect_datatree_syntax(
+    script_text: str,
+    tree: ast.AST | None = None,
+) -> tuple[bool, bool]:
+    """Return (has_bracket_access, has_legacy_attr_access) without false positives.
+
+    Method calls such as Bambi's ``model.prior_predictive(...)`` are excluded
+    because the attribute is the callee of an ``ast.Call`` rather than a legacy
+    ``InferenceData.<group>`` attribute read.
     """
-    is_pymc6 = runtime_profile in {"core", "marketing"}
     has_bracket_dt = bool(
         re.search(
             r"""\[\s*['"](posterior|sample_stats|posterior_predictive|prior_predictive|log_likelihood)['"]\s*\]""",
             script_text,
         )
     )
-    has_legacy_attr = bool(
+    if tree is None:
+        _, tree = parse_python_ast(script_text.encode("utf-8"))
+    if tree is None:
+        # Fallback regex when AST unavailable: ignore direct method calls `.<name>(`.
+        has_legacy_attr = bool(
+            re.search(
+                r"""\.(posterior|sample_stats|posterior_predictive|prior_predictive|log_likelihood)\b(?!\s*\()""",
+                script_text,
+            )
+        )
+        return has_bracket_dt, has_legacy_attr
+
+    call_funcs: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            call_funcs.add(id(node.func))
+
+    has_legacy_attr = False
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr in _DATATREE_GROUP_NAMES
+            and id(node) not in call_funcs
+        ):
+            has_legacy_attr = True
+            break
+    return has_bracket_dt, has_legacy_attr
+
+
+def detect_prior_predictive_usage(
+    script_text: str,
+    idata_meta: dict[str, Any],
+) -> bool:
+    """Detect whether prior predictive checking was performed via any valid API."""
+    if bool(idata_meta.get("has_prior_predictive")):
+        return True
+    return bool(
         re.search(
-            r"""\.(posterior|sample_stats|posterior_predictive|prior_predictive|log_likelihood)\b""",
+            r"""(\bsample_prior_predictive\b|\.prior_predictive\s*\(|\bprior_predictive\b|\bprior_check\b|\bprior_y_pred\b|\bprior_pred\b)""",
             script_text,
         )
     )
+
+
+def detect_posterior_predictive_usage(
+    script_text: str,
+    idata_meta: dict[str, Any],
+) -> bool:
+    """Detect whether posterior predictive or model-adequacy checking was performed."""
+    if bool(idata_meta.get("has_posterior_predictive")):
+        return True
+    return bool(
+        re.search(
+            r"""(\bsample_posterior_predictive\b|\.predict\s*\([^)]*kind\s*=\s*['"](response|pps)['"]|\bplot_ppc\b|\bposterior_predictive\b|\bposterior_check\b|\bppc_check\b|\by_rep\b|\breplicated\b)""",
+            script_text,
+            re.DOTALL,
+        )
+    )
+
+
+def evaluate_best_practices(
+    script_text: str,
+    idata_meta: dict[str, Any],
+    *,
+    runtime_profile: str,
+    tree: ast.AST | None = None,
+    require_prior_predictive: bool = True,
+    require_posterior_predictive: bool = True,
+    allow_adequacy_audit_as_ppc: bool = False,
+    explicit_seed_ok: bool = True,
+) -> dict[str, Any]:
+    """Non-prescriptive general Bayesian best-practices gate for outcomes-v3.
+
+    Accepts any valid implementation of each practice while rejecting unassisted
+    workflows that skip prior/posterior predictive checks, omit seeds, or use
+    legacy ArviZ 0.x attribute group access on PyMC 6+ DataTree stacks.
+    """
+    is_pymc6 = runtime_profile in {"core", "marketing"}
+    has_bracket_dt, has_legacy_attr = inspect_datatree_syntax(script_text, tree)
+    modern_dt_ok = (not has_legacy_attr) if is_pymc6 else True
+    prior_pp_ok = (
+        detect_prior_predictive_usage(script_text, idata_meta)
+        if require_prior_predictive
+        else True
+    )
+    post_pp_used = detect_posterior_predictive_usage(script_text, idata_meta)
+    adequacy_audit_used = bool(
+        re.search(
+            r"""\b(placebo|pareto_k|loo|psense|power_scale|ppc|pit_ks|coverage)\b""",
+            script_text,
+            re.IGNORECASE,
+        )
+    )
+    post_pp_ok = (
+        (post_pp_used or (allow_adequacy_audit_as_ppc and adequacy_audit_used))
+        if require_posterior_predictive
+        else True
+    )
+    checks = {
+        "modern_datatree_api": modern_dt_ok,
+        "prior_predictive_audited": prior_pp_ok,
+        "posterior_predictive_audited": post_pp_ok,
+        "explicit_seed": bool(explicit_seed_ok),
+    }
+    return {
+        "pass": all(checks.values()),
+        "checks": checks,
+        "metrics": {
+            "bp_modern_datatree_api": float(modern_dt_ok),
+            "bp_prior_predictive_audited": float(prior_pp_ok),
+            "bp_posterior_predictive_audited": float(post_pp_ok),
+            "bp_has_bracket_dt": float(has_bracket_dt),
+        },
+    }
+
+
+def score_tier_b_workflow(
+    script_text: str,
+    idata_meta: dict[str, Any],
+    *,
+    runtime_profile: str,
+    tree: ast.AST | None = None,
+    pymc_dims_applicable: bool | None = None,
+    log_likelihood_applicable: bool = False,
+    preliz_applicable: bool = False,
+    prior_pp_applicable: bool = True,
+    ppc_applicable: bool = True,
+) -> dict[str, Any]:
+    """Compute strictly task-applicable workflow-quality telemetry."""
+    is_pymc6 = runtime_profile in {"core", "marketing"}
+    has_bracket_dt, has_legacy_attr = inspect_datatree_syntax(script_text, tree)
     uses_datatree_brackets: bool | None = (
-        (has_bracket_dt and not has_legacy_attr) if is_pymc6 else None
+        (not has_legacy_attr and (has_bracket_dt or bool(idata_meta.get("valid"))))
+        if is_pymc6
+        else None
     )
     uses_nutpie = bool(
         re.search(
@@ -641,40 +816,51 @@ def score_tier_b_workflow(
             script_text,
         )
     )
+    if pymc_dims_applicable is None:
+        pymc_dims_applicable = runtime_profile == "core"
     uses_pymc_dims: bool | None = (
         bool(re.search(r"""\bpymc\.dims\b""", script_text))
-        if runtime_profile == "core"
+        if pymc_dims_applicable
         else None
     )
-    uses_preliz = bool(re.search(r"""\bpreliz\b""", script_text))
+    uses_preliz: bool | None = (
+        bool(re.search(r"""\bpreliz\b""", script_text)) if preliz_applicable else None
+    )
     uses_arviz_diag = bool(
         re.search(
-            r"""\b(az|arviz|azs|arviz_stats)\.(rhat|ess|mcse|summary|loo|compare)\b""",
+            r"""\b(az|arviz|azs|arviz_stats)\.(rhat|ess|mcse|summary|loo|compare|psense)\b""",
             script_text,
         )
     )
-    prior_pp_in_idata = bool(idata_meta.get("has_prior_predictive"))
-    post_pp_in_idata = bool(idata_meta.get("has_posterior_predictive"))
-    log_lik_in_idata = bool(idata_meta.get("has_log_likelihood"))
-    prior_pp_in_code = bool(re.search(r"""\bsample_prior_predictive\b""", script_text))
-    post_pp_in_code = bool(
-        re.search(r"""\bsample_posterior_predictive\b""", script_text)
+    prior_pp_checked: bool | None = (
+        detect_prior_predictive_usage(script_text, idata_meta)
+        if prior_pp_applicable
+        else None
+    )
+    post_pp_checked: bool | None = (
+        detect_posterior_predictive_usage(script_text, idata_meta)
+        if ppc_applicable
+        else None
+    )
+    log_lik_stored: bool | None = (
+        bool(idata_meta.get("has_log_likelihood"))
+        if log_likelihood_applicable
+        else None
     )
     sensitivity_or_ppc = bool(
-        prior_pp_in_idata
-        or post_pp_in_idata
-        or post_pp_in_code
+        (post_pp_checked is True)
+        or (prior_pp_checked is True)
         or re.search(
-            r"""\b(pareto_k|loo|compare|power_scale|sensitivity|placebo|sbc)\b""",
+            r"""\b(pareto_k|loo|compare|power_scale|psense|sensitivity|placebo|sbc)\b""",
             script_text,
             re.IGNORECASE,
         )
     )
 
     indicators: dict[str, bool | None] = {
-        "prior_predictive_checked": prior_pp_in_idata or prior_pp_in_code,
-        "posterior_predictive_checked": post_pp_in_idata or post_pp_in_code,
-        "log_likelihood_stored": log_lik_in_idata,
+        "prior_predictive_checked": prior_pp_checked,
+        "posterior_predictive_checked": post_pp_checked,
+        "log_likelihood_stored": log_lik_stored,
         "arviz_diagnostics_used": uses_arviz_diag,
         "nutpie_used": uses_nutpie,
         "datatree_bracket_syntax": uses_datatree_brackets,

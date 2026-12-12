@@ -57,5 +57,8 @@ mutate the consuming environment without user confirmation.
 
 ## References
 
+Read only the 1 reference file directly needed for the task; do not exhaustively
+read sibling references:
+
 - [Non-contractual BTYD & Gamma-Gamma workflows](references/btyd-models.md)
 - [Contractual sBG retention & Bass diffusion](references/contractual-and-diffusion.md)

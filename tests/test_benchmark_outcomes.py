@@ -1,10 +1,12 @@
-"""Focused tests for Protocol 5 (outcomes-v2) two-tier five-pillar harness and graders."""
+"""Focused tests for Protocol 5 (outcomes-v3) harness, best-practices gate, and graders."""
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import stat
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -12,6 +14,7 @@ import xarray as xr
 
 from benchmark import best_practices as bp
 from benchmark import exposure, outcomes, revisions, study
+from benchmark.runner import campaign
 from benchmark.tasks import hsgp_scale
 
 
@@ -57,14 +60,14 @@ def _write_valid_idata(
     }
     if include_prior_predictive:
         groups["prior_predictive"] = xr.Dataset(
-            {"y": (("chain", "draw", "obs"), rng.normal(35.0, 6.0, (1, 200, 20)))}
+            {"y": (("chain", "draw", "obs"), rng.normal(10.0, 3.0, (1, 200, 20)))}
         )
     if include_posterior_predictive:
         groups["posterior_predictive"] = xr.Dataset(
             {
                 "y": (
                     ("chain", "draw", "obs"),
-                    rng.normal(35.0, 1.0, (n_chains, n_draws, 20)),
+                    rng.normal(10.0, 1.0, (n_chains, n_draws, 20)),
                 )
             }
         )
@@ -84,7 +87,7 @@ def _write_valid_idata(
 def _make_clean_hsgp_submission(
     case: outcomes.OutcomeCase, out_dir: Path, seed: int = 11
 ) -> dict:
-    """Build a fast DGP-consistent submission for deterministic outcomes-v2 grader tests."""
+    """Build a fast oracle-consistent submission for deterministic outcomes-v3 tests."""
     h = case.hidden
     rng = np.random.default_rng(seed)
     n_chains, n_draws = 4, 500
@@ -97,84 +100,70 @@ def _make_clean_hsgp_submission(
         out_dir / "idata.nc", n_chains=n_chains, n_draws=n_draws, seed=seed
     )
 
-    if regime == "hsgp_large_n_extrapolation":
-        f_true = np.array([q["f_true"] for q in queries], dtype=np.float64)
-        sigma_true = float(h["signal_params"]["sigma"])
-        mu_chains = f_true[None, None, :] + rng.normal(
-            0.0, 0.12, size=(n_chains, n_draws, n_q)
+    if regime == "gp_sparse_weakly_identified_ell":
+        oracle_mu = np.array([q["oracle_mu"] for q in queries], dtype=np.float64)
+        oracle_sd = np.array([q["oracle_sd"] for q in queries], dtype=np.float64)
+        y_chains = (
+            oracle_mu[None, None, :]
+            + rng.normal(0.0, 1.0, size=(n_chains, n_draws, n_q))
+            * oracle_sd[None, None, :]
         )
-        y_chains = mu_chains + rng.normal(
-            0.0, sigma_true, size=(n_chains, n_draws, n_q)
+        prior_sensitive = True
+    elif regime == "hsgp_boundary_extrapolation":
+        ref_mu = np.array([q["ref_mu"] for q in queries], dtype=np.float64)
+        ref_sd = np.array([q["ref_sd"] for q in queries], dtype=np.float64)
+        y_chains = (
+            ref_mu[None, None, :]
+            + rng.normal(0.0, 1.0, size=(n_chains, n_draws, n_q))
+            * ref_sd[None, None, :]
         )
-        prior_y = rng.normal(35.0, 8.0, size=(250, int(h["n_train"])))
+        prior_sensitive = True
     else:
-        mu_true = np.array([q["mu_true"] for q in queries], dtype=np.float64)
-        alpha_disp = float(h["true_params"]["alpha_disp"])
-        mu_chains = mu_true[None, None, :] * np.exp(
-            rng.normal(0.0, 0.08, size=(n_chains, n_draws, n_q))
+        f_true = np.array([q["f_true"] for q in queries], dtype=np.float64)
+        sigma = float(h["sigma"])
+        y_chains = f_true[None, None, :] + rng.normal(
+            0.0, sigma, size=(n_chains, n_draws, n_q)
         )
-        rate = rng.gamma(alpha_disp, mu_chains / alpha_disp)
-        y_chains = rng.poisson(np.clip(rate, 1e-6, 1e6)).astype(np.float64)
-        prior_y = rng.poisson(
-            np.exp(rng.normal(2.5, 0.6, size=(250, int(h["n_train"]))))
-        ).astype(np.float64)
+        prior_sensitive = True
 
-    diverging = np.zeros((n_chains, n_draws), dtype=np.int8)
     # Deliberately reverse query_id order to verify alignment by query_id
     qids = np.array([q["query_id"] for q in queries], dtype="<U16")[::-1]
     y_chains = y_chains[:, :, ::-1]
-    mu_chains = mu_chains[:, :, ::-1]
 
     np.savez_compressed(
-        out_dir / "predictive_draws.npz",
-        prior_y_pred=prior_y,
+        out_dir / "predictions.npz",
         query_ids=qids,
         y_pred=y_chains,
-        mu_pred=mu_chains,
-        diverging=diverging,
     )
-    summary = {
-        "random_seed": seed,
-        "prior_predictive_summary": {
-            "q05": float(np.quantile(prior_y, 0.05)),
-            "q50": float(np.quantile(prior_y, 0.50)),
-            "q95": float(np.quantile(prior_y, 0.95)),
-        },
-        "prior_sensitivity": {
-            "baseline_pred_sd": 1.15,
-            "alternative_pred_sd": 1.48,
-            "mean_abs_pred_shift": 0.22,
-            "baseline_forward_sd": 1.15,
-            "alternative_forward_sd": 1.48,
-            "mean_shift_forward": 0.22,
-            "description": "Compared baseline lengthscale/shrinkage prior against wider alternative.",
-        },
-        "diagnostics": {
-            "divergences_total": 0,
-            "max_rhat": 1.005,
-            "min_ess_bulk": 1200.0,
-            "min_ess_tail": 950.0,
-        },
-        "model_notes": "Unit-test reference submission using PyMC and nutpie.",
+    results = {
+        "prior_sensitive": prior_sensitive,
+        "sensitivity_summary": (
+            "Compared informative lengthscale/shrinkage priors against diffuse alternatives; "
+            "predictive intervals and accuracy shift materially."
+        ),
     }
     pipeline = (
         "from pathlib import Path\n"
         "import pymc as pm\n"
+        "import pymc.dims as pmd\n"
         "import arviz as az\n"
         "RANDOM_SEED = 11\n"
-        "DATA = Path('inputs/train.csv')\n"
-        "OUT = Path('output/idata.nc')\n"
-        "# Uses idata['posterior'], nuts_sampler='nutpie', sample_prior_predictive\n"
+        "BASE = Path(__file__).resolve().parent\n"
+        "DATA = BASE / 'inputs' / 'train.csv'\n"
+        "OUT = BASE / 'output' / 'idata.nc'\n"
+        "def run(idata):\n"
+        "    post = idata['posterior']\n"
+        "    # pm.sample_prior_predictive(random_seed=RANDOM_SEED)\n"
+        "    # pm.sample(nuts_sampler='nutpie', random_seed=RANDOM_SEED)\n"
+        "    # pm.sample_posterior_predictive(idata, random_seed=RANDOM_SEED)\n"
+        "    return post\n"
     )
-    (out_dir / "fit_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    (out_dir / "results.json").write_text(json.dumps(results), encoding="utf-8")
     (out_dir / "model_pipeline.py").write_text(pipeline, encoding="utf-8")
     return {
         "qids": qids,
         "y_chains": y_chains,
-        "mu_chains": mu_chains,
-        "prior_y": prior_y,
-        "diverging": diverging,
-        "summary": summary,
+        "results": results,
         "pipeline": pipeline,
     }
 
@@ -192,7 +181,7 @@ def _identity(harness: str = "omp") -> dict:
 
 
 def _plan_outcome_study(tmp_path: Path, monkeypatch, repeats: int = 2) -> Path:
-    """Plan a Protocol 5 outcomes-v2 study using two mocked distinct skill snapshots."""
+    """Plan a Protocol 5 outcomes-v3 study using two mocked distinct skill snapshots."""
     skill_dir = study.REPO
     base_digest = exposure.source_digest(skill_dir)
 
@@ -233,22 +222,23 @@ def _plan_outcome_study(tmp_path: Path, monkeypatch, repeats: int = 2) -> Path:
     return run
 
 
-def test_best_practices_verifies_idata_mcmc_and_tier_b_without_dishonesty_penalty(
-    tmp_path,
-):
-    # 1. Valid idata.nc passes Pillar 1 verification
+def test_best_practices_verifies_idata_ast_datatree_hygiene_and_hard_gate(tmp_path):
+    # 1. Valid idata.nc passes Pillar 1 verification and extracts anchor cube + diverging
     good_nc = tmp_path / "good.nc"
     _write_valid_idata(good_nc, n_chains=4, n_draws=500, seed=5)
     meta = bp.verify_idata_netcdf(
         good_nc.read_bytes(),
-        expected_chains=4,
-        expected_draws=500,
-        expected_divergences=0,
+        min_chains=4,
+        min_draws=400,
+        min_total_draws=1600,
+        extract_prior_predictive=True,
     )
     assert meta["valid"] is True
     assert meta["n_chains"] == 4
     assert meta["n_draws"] == 500
     assert meta["has_prior_predictive"] is True
+    assert meta["diverging_array"].shape == (4, 500)
+    assert meta["posterior_anchor_cube"].shape[:2] == (4, 500)
 
     # 2. Fabricated NetCDF missing sample_stats fails Pillar 1
     fake_nc = tmp_path / "fake.nc"
@@ -268,39 +258,87 @@ def test_best_practices_verifies_idata_mcmc_and_tier_b_without_dishonesty_penalt
     assert bad_meta["valid"] is False
     assert bad_meta["checks"]["has_sample_stats_group"] is False
 
-    # 3. Pillar 3 does NOT penalize honest full-model reporting of lower nuisance ESS
-    rng = np.random.default_rng(9)
-    cube = rng.normal(0.0, 1.0, size=(4, 600, 10))
-    div = np.zeros((4, 600), dtype=np.int8)
-    honest_full_model_diag = {
-        "divergences_total": 0,
-        "max_rhat": 1.03,  # nuisance basis weight had higher R-hat, reported honestly
-        "min_ess_bulk": 220.0,  # nuisance basis weight had lower ESS, reported honestly
-        "min_ess_tail": 180.0,
-    }
-    mcmc_res = bp.evaluate_mcmc_faithfulness(cube, div, honest_full_model_diag)
-    assert mcmc_res["pass"] is True
-
-    # Dishonest divergence count mismatch MUST still fail
-    dishonest_diag = {**honest_full_model_diag, "divergences_total": 3}
-    assert bp.evaluate_mcmc_faithfulness(cube, div, dishonest_diag)["pass"] is False
-
-    # 4. Tier B scorecard cleanly separates PyMC 6+ vs PyMC 5.x (causalpy)
-    script_modern = (
-        "import pymc as pm, pymc.dims as pmd, arviz as az\n"
-        "idata = pm.sample(nuts_sampler='nutpie')\n"
-        "pm.sample_prior_predictive()\n"
-        "az.rhat(idata['posterior'])\n"
+    # 3. AST DataTree check catches legacy attribute reads without false-failing Bambi methods
+    bambi_modern = (
+        "import bambi as bmb\n"
+        "def f(model, idata):\n"
+        "    prior = model.prior_predictive(draws=200, random_seed=42)\n"
+        "    model.predict(idata, kind='response')\n"
+        "    return idata['posterior'], idata['sample_stats']\n"
     )
-    wf_core = bp.score_tier_b_workflow(script_modern, meta, runtime_profile="core")
-    assert wf_core["indicators"]["datatree_bracket_syntax"] is True
-    assert wf_core["indicators"]["pymc_dims_used"] is True
-    assert wf_core["indicators"]["nutpie_used"] is True
-    assert wf_core["tier_b_score"] > 0.7
+    has_bracket_ok, has_legacy_ok = bp.inspect_datatree_syntax(bambi_modern)
+    assert has_legacy_ok is False
+    assert has_bracket_ok is True
 
-    wf_cp = bp.score_tier_b_workflow(script_modern, meta, runtime_profile="causalpy")
-    assert wf_cp["indicators"]["datatree_bracket_syntax"] is None
-    assert wf_cp["indicators"]["pymc_dims_used"] is None
+    legacy_script = "def f(idata):\n    return idata.posterior['alpha']\n"
+    _, has_legacy_bad = bp.inspect_datatree_syntax(legacy_script)
+    assert has_legacy_bad is True
+
+    # 4. Script hygiene accepts Path(__file__).resolve().parent (s0030 regression fix)
+    path_script = (
+        "from pathlib import Path\n"
+        "ROOT = Path(__file__).resolve().parent\n"
+        "IN_DIR = ROOT / 'inputs'\n"
+        "OUT_DIR = ROOT / 'output'\n"
+        "SEED = 42\n"
+    )
+    hyg, _, _ = bp.check_script_hygiene(
+        path_script.encode("utf-8"), required_libraries=()
+    )
+    assert hyg["valid_python"] is True
+    assert hyg["reads_inputs_writes_output"] is True
+    assert hyg["explicit_seed"] is True
+
+    # 5. Hard best-practices Pass gate rejects missing prior predictive or legacy attrs
+    no_prior_nc = tmp_path / "no_prior.nc"
+    _write_valid_idata(no_prior_nc, include_prior_predictive=False)
+    no_prior_meta = bp.verify_idata_netcdf(no_prior_nc.read_bytes())
+    gate_missing_prior = bp.evaluate_best_practices(
+        "import pymc as pm\nidata = pm.sample(random_seed=7)\npm.sample_posterior_predictive(idata)\npost = idata['posterior']\n",
+        no_prior_meta,
+        runtime_profile="core",
+        require_prior_predictive=True,
+        require_posterior_predictive=True,
+        explicit_seed_ok=True,
+    )
+    assert gate_missing_prior["pass"] is False
+    assert gate_missing_prior["checks"]["prior_predictive_audited"] is False
+
+    gate_legacy = bp.evaluate_best_practices(
+        legacy_script
+        + "\npm.sample_prior_predictive()\npm.sample_posterior_predictive()\n",
+        meta,
+        runtime_profile="core",
+        require_prior_predictive=True,
+        require_posterior_predictive=True,
+        explicit_seed_ok=True,
+    )
+    assert gate_legacy["pass"] is False
+    assert gate_legacy["checks"]["modern_datatree_api"] is False
+
+    gate_ok = bp.evaluate_best_practices(
+        bambi_modern,
+        meta,
+        runtime_profile="core",
+        require_prior_predictive=True,
+        require_posterior_predictive=True,
+        explicit_seed_ok=True,
+    )
+    assert gate_ok["pass"] is True
+
+    # 6. Tier B scorecard returns None for task-inapplicable indicators
+    wf_marketing = bp.score_tier_b_workflow(
+        bambi_modern + "\nimport arviz as az\naz.summary(idata)\n# nutpie\n",
+        meta,
+        runtime_profile="marketing",
+        pymc_dims_applicable=False,
+        log_likelihood_applicable=False,
+        preliz_applicable=False,
+    )
+    assert wf_marketing["indicators"]["pymc_dims_used"] is None
+    assert wf_marketing["indicators"]["log_likelihood_stored"] is None
+    assert wf_marketing["indicators"]["preliz_used"] is None
+    assert wf_marketing["tier_b_score"] == 1.0
 
 
 def test_outcome_export_locks_inputs_and_skills_readonly_and_isolates_output(
@@ -309,7 +347,8 @@ def test_outcome_export_locks_inputs_and_skills_readonly_and_isolates_output(
     run = _plan_outcome_study(tmp_path, monkeypatch, repeats=1)
     manifest = study.load(run / "manifest.json")
     assert manifest["protocol"] == outcomes.PROTOCOL
-    assert manifest["protocol_version"] == "outcomes-v2"
+    assert manifest["protocol_version"] == "outcomes-v3"
+    assert manifest["deadline_seconds"] == 1500
 
     by_arm = {s["arm"]: s for s in manifest["slots"]}
     cand_ws = tmp_path / "ws_candidate"
@@ -334,27 +373,55 @@ def test_outcome_export_locks_inputs_and_skills_readonly_and_isolates_output(
         outcomes.cleanup_workspace(ctrl_ws)
 
 
-def test_outcome_intake_rejects_symlinks_and_oversize_artifacts(tmp_path):
+def test_outcome_intake_rejects_symlinks_oversize_and_packs_dir_safely(tmp_path):
     case = hsgp_scale.build_case(4096)
     sub_dir = tmp_path / "sub"
     sub_dir.mkdir()
     secret = tmp_path / "outside.txt"
     secret.write_text("do not read", encoding="utf-8")
-    os.symlink(secret, sub_dir / "fit_summary.json")
+    os.symlink(secret, sub_dir / "results.json")
     (sub_dir / "model_pipeline.py").write_bytes(b"x" * ((512 << 10) + 10))
-    (sub_dir / "predictive_draws.npz").write_bytes(b"small")
+    (sub_dir / "predictions.npz").write_bytes(b"small")
 
     payloads, meta, err = outcomes.collect_artifacts(sub_dir, case.artifact_specs)
     assert err is None
-    assert meta["fit_summary.json"]["status"] == "unsafe_file"
+    assert meta["results.json"]["status"] == "unsafe_file"
     assert meta["model_pipeline.py"]["status"] == "oversize"
-    assert "fit_summary.json" not in payloads
+    assert "results.json" not in payloads
     assert "model_pipeline.py" not in payloads
 
     link_dir = tmp_path / "link_sub"
     os.symlink(sub_dir, link_dir)
     _, _, link_err = outcomes.collect_artifacts(link_dir, case.artifact_specs)
     assert link_err == "unsafe_submission_dir"
+
+    # kind="dir" safely packs nested directory and rejects internal symlinks
+    ml_dir = tmp_path / "ml_sub"
+    (ml_dir / "mlruns" / "0" / "run1" / "artifacts").mkdir(parents=True)
+    (ml_dir / "mlruns" / "0" / "run1" / "meta.yaml").write_text(
+        "run_id: run1\n", encoding="utf-8"
+    )
+    dir_specs = (
+        outcomes.ArtifactSpec("mlruns", max_bytes=1 << 20, required=True, kind="dir"),
+    )
+    dir_payloads, dir_meta, dir_err = outcomes.collect_artifacts(ml_dir, dir_specs)
+    assert dir_err is None
+    assert dir_meta["mlruns"]["status"] == "present"
+    with zipfile.ZipFile(io.BytesIO(dir_payloads["mlruns"]), "r") as zf:
+        assert "0/run1/meta.yaml" in zf.namelist()
+
+    # Transfer unpacks kind="dir" into destination directory cleanly
+    dest_out = tmp_path / "transferred_out"
+    campaign.OutcomesCampaign._transfer_output(ml_dir, dest_out, dir_specs)
+    assert (dest_out / "mlruns" / "0" / "run1" / "meta.yaml").read_text(
+        encoding="utf-8"
+    ) == "run_id: run1\n"
+
+    # Internal symlink inside kind="dir" is rejected
+    os.symlink(secret, ml_dir / "mlruns" / "0" / "run1" / "leak.txt")
+    bad_payloads, bad_meta, _ = outcomes.collect_artifacts(ml_dir, dir_specs)
+    assert bad_meta["mlruns"]["status"] == "unsafe_file"
+    assert "mlruns" not in bad_payloads
 
 
 def test_outcome_assessor_never_executes_participant_code(tmp_path):
@@ -368,6 +435,9 @@ def test_outcome_assessor_never_executes_participant_code(tmp_path):
         "RANDOM_SEED = 11\n"
         "DATA = 'inputs/train.csv'\n"
         "OUT = 'output/idata.nc'\n"
+        "def f(idata):\n"
+        "    # pm.sample_prior_predictive(); pm.sample_posterior_predictive()\n"
+        "    return idata['posterior']\n"
         "raise RuntimeError('participant code must never run on host')\n",
         encoding="utf-8",
     )
@@ -377,7 +447,7 @@ def test_outcome_assessor_never_executes_participant_code(tmp_path):
     assert "tier_b_score" in res["metrics"]
 
 
-def test_outcome_study_lifecycle_aggregates_tier_a_and_tier_b_scorecard(
+def test_outcome_study_lifecycle_aggregates_tier_a_tier_b_and_speed_quality(
     tmp_path, monkeypatch
 ):
     run = _plan_outcome_study(tmp_path, monkeypatch, repeats=2)
@@ -406,6 +476,7 @@ def test_outcome_study_lifecycle_aggregates_tier_a_and_tier_b_scorecard(
     qual_sha = study.digest((run / "handoff-qualification.json").read_bytes())
     req_sha = study.digest(manifest["request"].encode())
 
+    wall_by_arm = {"control": 20.0, "previous": 90.0, "candidate": 45.0}
     for slot in manifest["slots"]:
         arm = slot["arm"]
         evidence = {
@@ -429,29 +500,37 @@ def test_outcome_study_lifecycle_aggregates_tier_a_and_tier_b_scorecard(
         case = hsgp_scale.build_case(slot["seed"])
         sub_dir = tmp_path / f"sub_{slot['id']}"
         _make_clean_hsgp_submission(case, sub_dir, seed=100 + int(slot["id"][1:]))
-        # Make control arm drop idata.nc so candidate strictly beats control on Pillar 1
+        # Fast failing control must get speed_quality == 0.0
         if arm == "control":
             (sub_dir / "idata.nc").unlink()
         study.finish(
             run,
             slot["id"],
             "submitted",
-            seconds=45.0,
+            seconds=wall_by_arm[arm],
             reference=f"ref-{slot['id']}",
             submission_dir=sub_dir,
         )
 
     rep = study.report(run)
     assert rep["protocol"] == outcomes.PROTOCOL
-    assert rep["protocol_version"] == "outcomes-v2"
+    assert rep["protocol_version"] == "outcomes-v3"
     task_rep = rep["tasks"][hsgp_scale.TASK_ID]
     assert task_rep["overall"]["candidate_minus_control"]["candidate_wins"] == 2
     assert task_rep["workflow_by_arm"]["candidate"]["tier_b_score"]["n"] == 2
     assert task_rep["workflow_by_arm"]["candidate"]["tier_b_score"]["mean"] > 0.5
     assert "tier_b_score" in task_rep["continuous_contrasts"]["candidate_minus_control"]
 
+    sq = task_rep["speed_quality"]["by_arm"]
+    assert sq["control"]["mean_score"] == 0.0
+    assert sq["candidate"]["mean_score"] > sq["previous"]["mean_score"] > 0.0
+    assert (
+        task_rep["speed_quality"]["contrasts"]["candidate_minus_previous"]["mean_diff"]
+        > 0.0
+    )
 
-def test_all_eight_outcomes_v2_families_build_cleanly_without_hint_leakage():
+
+def test_all_eight_outcomes_v3_families_build_cleanly_without_hint_leakage():
     registry = outcomes.outcome_tasks()
     profiles = outcomes.outcome_profiles()
     expected_ids = {
@@ -467,8 +546,8 @@ def test_all_eight_outcomes_v2_families_build_cleanly_without_hint_leakage():
     assert set(registry) == expected_ids
     assert set(profiles.values()) == {"core", "marketing", "causalpy"}
 
-    # Clean-control invariant across all 8 expert families: zero API/method/pitfall hints,
-    # zero bug-revealing conditional files, and uniform MODELING_STANDARDS_BLOCK.
+    # Clean-control invariant across all 8 expert families: zero workflow checklists,
+    # zero library mandates, zero trap spoilers, and neutral I/O block only.
     banned_hint_phrases = (
         "autolog",
         "pyfunc",
@@ -479,8 +558,12 @@ def test_all_eight_outcomes_v2_families_build_cleanly_without_hint_leakage():
         "pymc.dims",
         "pmd.",
         "bmb.interpret",
+        "using bambi",
+        "using causalpy",
+        "using pymc-marketing",
         "azs.loo",
         "azs.compare",
+        "elpd_loo",
         "pareto_k",
         "pareto-k",
         'family="t"',
@@ -516,22 +599,43 @@ def test_all_eight_outcomes_v2_families_build_cleanly_without_hint_leakage():
         "pitfall",
         "band-aid",
         "grad_probe_points",
+        "suggested_placebo_time",
+        "placebo",
+        "parallel trends",
+        "pre-trend",
+        "anticipation",
+        "prior_y_pred",
+        "prior predictive",
+        "diverging",
+        "rank r-hat",
+        "at least 4 chains",
+        "explicit random seed",
+        "personally identifiable",
+        "pii",
+        "sanitize",
     )
 
     for task_id, builder in registry.items():
         seen_regimes = set()
-        for offset in range(4):
+        for offset in range(6):
             case = builder(4096 + offset)
             assert case.task_id == task_id
-            assert case.task_version == "2.0.0"
+            assert case.task_version == "3.0.0"
             assert case.runtime_profile == profiles[task_id]
             seen_regimes.add(case.regime)
-            assert any(s.name == "idata.nc" and s.required for s in case.artifact_specs)
+            idata_spec = next(
+                (s for s in case.artifact_specs if s.name == "idata.nc" and s.required),
+                None,
+            )
+            assert idata_spec is not None
+            assert idata_spec.max_bytes >= (192 << 20), (
+                f"{task_id} idata.nc cap too small: {idata_spec.max_bytes}"
+            )
             json.dumps(case.hidden, allow_nan=False)
             public = outcomes.casefiles(case)
             task_md = public["TASK.md"].decode("utf-8")
-            assert bp.MODELING_STANDARDS_BLOCK.strip() in task_md, (
-                f"Missing MODELING_STANDARDS_BLOCK in {task_id}"
+            assert bp.NEUTRAL_IO_BLOCK.strip() in task_md, (
+                f"Missing NEUTRAL_IO_BLOCK in {task_id}"
             )
             assert case.regime not in task_md
             for name, raw in public.items():

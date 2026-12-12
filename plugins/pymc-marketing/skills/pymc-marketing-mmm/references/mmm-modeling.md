@@ -32,6 +32,7 @@ print(inspect.signature(MMM.__init__))
 
 ### Saturation & Spend Scaling
 - PyMC-Marketing internally scales channel spend (typically max-abs scaling) and target values (`target_scale` / `channel_scale`). Always verify whether a prior on saturation slope (`lam` / `beta`) is defined on **scaled** or **original** units before interpreting it.
+- **Validate saturation functional form rather than hard-coding one curve:** Compare candidate curves (`LogisticSaturation`, `HillSaturation`, `MichaelisMentenSaturation`) against chronological holdout predictive fit and lift-test calibration before locking in attribution. `LogisticSaturation` is strictly concave (no S-curve inflection), whereas `HillSaturation` accommodates S-shaped threshold behavior and `MichaelisMentenSaturation` parameterizes half-saturation directly; the wrong functional form can bias ROAS and mROAS substantially.
 - Check saturation curves across the observed spend range `[0, max_spend]` during prior predictive checks: if curves saturate immediately at 5% of typical spend or remain strictly linear past 5x typical spend, revisit `lam` priors.
 
 ### Hierarchical & Control Priors
@@ -45,6 +46,6 @@ print(inspect.signature(MMM.__init__))
 2. Run `mmm.sample_prior_predictive(X, y, samples=..., random_seed=...)` and verify:
    - Predicted target scale overlaps plausible revenue/conversions without extreme orders-of-magnitude blowups.
    - Implied media contribution share is scientifically credible (e.g., not 95% paid media when organic baseline is known to be substantial).
-3. Fit with `mmm.fit(X, y, draws=..., tune=..., chains=..., nuts_sampler="nutpie", random_seed=...)` (falling back to `"pymc"` if `nutpie` is absent).
+3. Fit with `mmm.fit(X, y, draws=1000, tune=1000, chains=4, nuts_sampler="nutpie", save_warmup=False, random_seed=...)` (falling back to `"pymc"` if `nutpie` is absent). Start reportable fits at `draws=1000, tune=1000, chains=4` with `save_warmup=False`—increasing draws only if ESS/MCSE requires it—so multidimensional `MMM` `idata.nc` files stay fast and compact instead of bloating to `60+ MiB`.
 4. Persist immediately via `mmm.save("mmm_fit.nc")` (verify `h5netcdf` is installed) before running heavy postprocessing.
 5. Check diagnostics on `mmm.idata["sample_stats"]` and `mmm.idata["posterior"]`: zero unresolved divergences, rank R-hat `< 1.01`, adequate bulk/tail ESS, and posterior predictive tracking of seasonal peaks and baseline trends.

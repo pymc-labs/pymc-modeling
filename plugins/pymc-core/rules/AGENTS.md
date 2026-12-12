@@ -16,3 +16,4 @@ Route Bayesian modeling tasks to the most specific skill in this plugin:
 2. **Use modern APIs when installed:** On PyMC 6+ / ArviZ 1.x, treat inference output as an `xarray.DataTree` (`idata["posterior"]`, `idata["sample_stats"]`) rather than legacy attribute access.
 3. **Verify before claiming:** Never report posterior conclusions without checking divergences, rank R-hat, bulk/tail ESS, and estimand-relevant MCSE. Distinguish exploratory runs from reportable inference.
 4. **Reproducibility:** Pass an explicit `random_seed` to sampling and predictive calls and save raw inference data before costly postprocessing.
+5. **Read selectively:** Load only the primary skill for the task and read at most 1–2 directly relevant reference files; do not exhaustively read sibling skills or references.

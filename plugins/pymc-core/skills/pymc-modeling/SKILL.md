@@ -15,48 +15,36 @@ description: >-
 Choose a useful starting point: a simple scaffold, an established subject-matter
 model, or a decomposition of a larger target model. Expand, simplify or branch
 as the question, data and checks warrant. Use the consuming project's data and
-Python environment; check installed APIs and package compatibility.
-
-Current modeling guidance uses the [checked stack](../pymc-extras/references/pymc-extras.md#resolve-compatibility-before-choosing-an-api) and the ArviZ DataTree API.
-References retain explicitly named older-release cautions where they help existing projects.
-Check each reference's version scope before you use an older environment.
-
-For `pymc-extras` tasks (marginalization, Pathfinder/Laplace/DADVI/INLA,
-state-space/ETS models, `Prior`/`ModelBuilder`, or specialized distributions),
-use the dedicated `pymc-extras` skill when installed, starting with
-[feature selection and compatibility](../pymc-extras/references/pymc-extras.md).
+Python environment; check installed APIs and package compatibility (targeting
+PyMC 6+, PyTensor 3+, and ArviZ 1.x `DataTree` when installed).
 
 ## Choose the primary task
 
-- Construct, fit or initialize a model: use `pymc-modeling`.
-- Use `pymc-extras` distributions, marginalization, state-space models or model
-  factories: use `pymc-extras` when available.
-- Elicit prior assumptions or check prior-predictive plausibility: use
-  `prior-elicitation` when available.
-- Diagnose an existing completed fit or evaluate its predictions: use
-  `arviz-diagnostics` when available.
-- Repair symbolic computation, broadcasting, gradients or compilation: use
-  `pytensor-workflows` when available.
-- Track experiments, preserve MLflow artifacts or restore a logged MMM model: use
-  `pymc-mlflow` when available.
+Load only the primary skill needed; add a specialist skill only when the task
+genuinely requires its domain workflow:
 
-Multipart requests can use more than one skill. The references below support
-modeling when specialist skills are not installed.
+- Construct, fit or initialize a model: `pymc-modeling`.
+- `pymc-extras` distributions, marginalization, state-space models or factories: `pymc-extras`.
+- Elicit prior assumptions, PreliZ or shrinkage priors: `prior-elicitation`.
+- Diagnose an existing completed fit or run LOO/PPC audits: `arviz-diagnostics`.
+- Symbolic shapes, gradients, compilation or custom Ops: `pytensor-workflows`.
+- MLflow tracking or logged MMM restoration: `pymc-mlflow`.
 
 ## Choose the tensor interface
 
-Prefer `pymc.dims` distributions and named operations for new models on PyMC
-`>= 6.0` when the installed versions support the required workflow. Use named
-data containers, deterministics, reductions, contractions and indexing, not just
-named distribution constructors. Check API compatibility against the installed
-versions.
+Prefer `import pymc.dims as pmd` distributions, `pmd.Data`, `pmd.Deterministic`,
+and named `pmd.math` operations for new models on PyMC `>= 6.0` when installed
+versions support the workflow (`with pm.Model(coords=...) as model:` still wraps
+the model; validate finite unmasked arrays before `pmd.Data`, and use
+`.transpose(...).values` / `pmd.as_xtensor(..., dims=...)` at positional-tensor
+boundaries).
 
 On PyMC 5.x environments (such as `causalpy` stacks pinned below PyMC 6.0), use
 ordinary `pm.Model` and `dims=` APIs rather than `pymc.dims`. Also use ordinary
 PyMC APIs for concrete compatibility limitations or established models; state
-the reason and make tensor conversion boundaries and axis ordering explicit. Do
-not rewrite an existing fitted model merely to change interfaces. Neither
-ordinary `dims=` nor named computation joins or reorders coordinate values.
+the reason and make axis order explicit. Do not rewrite an existing fitted model
+merely to change interfaces. Neither ordinary `dims=` nor named computation
+joins or reorders coordinate values.
 
 ## Workflow
 
@@ -92,15 +80,20 @@ ordinary `dims=` nor named computation joins or reorders coordinate values.
    Adaptive PPC/CV-driven search can overfit; do not present its winner as uniquely
    confirmed or change seeds/criteria merely to obtain a favorable result.
 
-PyMC 6 returns `xarray.DataTree`: use `idata["posterior"]`, not attribute group
-access. Call `pm.compute_log_likelihood(idata, model=model)` explicitly before
-LOO or other pointwise-likelihood workflows. ArviZ 1.0 uses LOO, not removed WAIC;
-state interval probability and type (the default is 89% ETI). Similar stacking
-weights do not imply model equivalence.
+## Quick-reference defaults
+
+- **Sampling & ArviZ 1.x DataTree:** Prefer `pm.sample(..., nuts_sampler="nutpie", random_seed=...)` when `nutpie` is installed and compatible; save raw inference (`idata.to_netcdf(...)`) before postprocessing. PyMC 6 returns `xarray.DataTree`: use bracket indexing `idata["posterior"]` / `idata["sample_stats"]` (not attribute access). Call `pm.compute_log_likelihood(idata, model=model)` explicitly before `az.loo(idata)` (ArviZ 1.x removes WAIC; state interval probability and type, default 89% ETI). Similar stacking weights do not imply model equivalence.
+- **GP lengthscale priors:** Start smooth nonperiodic GPs with **Matérn-5/2** (not `ExpQuad` unless infinite smoothness is justified). Suppress unresolved short lengthscales (`z ~ Exponential(-log(p_short) * sqrt(ell_lower))`, `ls = z**(-2)` for 1D Matérn PC, or a calibrated inverse-gamma), regularize amplitude and noise in natural units, and avoid duplicating a flat long-scale GP with a redundant intercept.
+- **Discrete latents:** Marginalize supported finite discrete RVs with `pmx.marginalize(model, [...])` (from `pymc_extras`) so `nutpie` can sample the continuous posterior, then recover marginals before interpreting latent states.
+
 Sampler preferences, warmup starting points and interval defaults are implementation
 conventions, not universal Bayesian workflow requirements. Choose them for the task.
 
 ## Read only what the task needs
+
+Read only the 1–2 reference files directly needed for the task; do not
+exhaustively read sibling references or other skills unless the task genuinely
+requires them.
 
 | When working on | Reference |
 |---|---|

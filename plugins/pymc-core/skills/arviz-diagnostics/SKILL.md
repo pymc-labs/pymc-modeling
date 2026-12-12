@@ -11,15 +11,22 @@ description: >-
 # ArviZ diagnostics
 
 Assess computational health, predictive adequacy and scientific validity
-separately, matching each check to the claim it can support.
+separately, matching each check to the claim it can support. Never rewrite an
+existing fitted model just to diagnose it, and preserve package-managed MMM/CLV
+APIs.
 
-For **new custom models**, prefer `pymc.dims` distributions and named operations
-when installed versions support the required workflow. Never rewrite an existing
-fitted model just to diagnose it; retain ordinary PyMC for established models or
-concrete compatibility limitations, stating the reason. Preserve package-managed
-MMM/CLV APIs. Dimension names guide broadcasting, not coordinate-value alignment:
-align input rows yourself, and make tensor conversion and axis order explicit
-at ordinary-tensor boundaries.
+## Quick ArviZ 1.x DataTree checks
+
+```python
+divergences = idata["sample_stats"]["diverging"].sum("draw")
+summary = az.summary(idata, var_names=[...], ci_prob=0.89, ci_kind="eti")
+# Compute pointwise log-likelihood before LOO (ArviZ 1.x removes WAIC):
+pm.compute_log_likelihood(idata, model=model)
+loo = az.loo(idata)  # inspect Pareto k before comparing ELPD
+```
+
+(On legacy ArviZ `0.x` `InferenceData`, e.g., CausalPy `0.9.x`, use attribute
+access `idata.sample_stats` / `idata.posterior`.)
 
 ## Workflow
 
@@ -61,6 +68,10 @@ at ordinary-tensor boundaries.
    the inference to the decision maker without inventing their preferences.
 
 ## References
+
+Read only the 1 reference file directly needed for the task (skip references
+when the standard checklist above suffices); do not exhaustively read sibling
+skills:
 
 - [Diagnostics and predictive checks](references/diagnostics.md) — a complete
   diagnostic example, DataTree APIs, interval/MCSE semantics, plots, regression,

@@ -49,4 +49,7 @@ before fitting.
 
 ## References
 
+Read the reference only if you need detailed syntax for custom families,
+distributional formulas, or `bmb.interpret`:
+
 - [Formulas, priors, predictions, and `bmb.interpret`](references/bambi-workflows.md)

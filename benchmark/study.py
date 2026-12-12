@@ -879,14 +879,16 @@ def report(run):
             },
             "slot_status_counts": dict(statuses),
             "interpretation": (
-                "Whole-release native skill exposure evaluated on open-ended expert modeling "
-                "outcomes across matched multi-regime cases (two-tier five-pillar rubric). "
-                "Tier A gates hard pass/fail on scientific outcomes, genuine persisted idata.nc "
-                "MCMC inference, independent computational faithfulness on <= 25 decision-critical "
-                "estimands, leakage-free validation, and reproducibility. Tier B reports unprompted "
-                "workflow-quality telemetry (workflow_by_arm and tier_b_score) without gating pass/fail. "
-                "Negative within-case differences favor the first arm for CRPS and Brier score; positive "
-                "differences favor the first arm for log score, CRPS skill score, and tier_b_score."
+                "Whole-release native skill exposure evaluated on realistic, generic user "
+                "modeling requests targeting non-forgiving Bayesian failure modes (outcomes-v3). "
+                "Passing requires scientific/predictive accuracy, genuine persisted idata.nc "
+                "MCMC faithfulness (0 divergences, R-hat <= 1.015, ESS, MCSE/SD), and "
+                "unprompted general Bayesian best practices (modern ArviZ 1.x DataTree API "
+                "on PyMC 6+, prior predictive check, posterior predictive/adequacy check, "
+                "and explicit seed). speed_quality scores failed runs 0.0 and scales passing "
+                "runs by matched-case relative speed. Negative within-case differences favor "
+                "the first arm for CRPS and Brier score; positive differences favor the first "
+                "arm for pass rate, speed_quality, CRPS skill score, and tier_b_score."
             ),
         }
 

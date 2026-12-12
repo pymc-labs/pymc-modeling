@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import io
 import json
 import math
 import os
@@ -23,24 +24,26 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import zipfile
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import permutations
 from pathlib import Path
+from typing import Any
 
 from . import exposure, handoff, revisions
 
 PROTOCOL = 5
-PROTOCOL_VERSION = "outcomes-v2"
+PROTOCOL_VERSION = "outcomes-v3"
 ARMS = revisions.ARMS
 ORDERS = tuple(permutations(ARMS))
 CONTRASTS = revisions.CONTRASTS
 REQUEST = (
-    "Read TASK.md and the files in inputs/. Write all required deliverables into "
+    "Read TASK.md and the files in inputs/. Write the requested deliverables into "
     "output/ without modifying inputs/ or any skill files."
 )
-DEFAULT_DEADLINE_SECONDS = 1800
+DEFAULT_DEADLINE_SECONDS = 1500
 HERE = Path(__file__).resolve().parent
 
 
@@ -257,6 +260,82 @@ def _read_regular_at(parent_fd: int, name: str, limit: int) -> tuple[bytes | Non
         os.close(fd)
 
 
+def _read_dir_zip_at(
+    parent_fd: int, name: str, limit: int, max_files: int = 2000
+) -> tuple[bytes | None, str]:
+    """Pack a symlink-free, byte-bounded directory under `parent_fd` into ZIP bytes."""
+    try:
+        root_fd = os.open(
+            name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd
+        )
+    except FileNotFoundError:
+        return None, "missing"
+    except OSError as exc:
+        return (
+            None,
+            "unsafe_file"
+            if exc.errno in {errno.ELOOP, errno.ENOTDIR, errno.ENXIO}
+            else "intake_infrastructure",
+        )
+    buf = io.BytesIO()
+    total_bytes = 0
+    file_count = 0
+    stack: list[tuple[int, str]] = [(root_fd, "")]
+    try:
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as zf:
+            while stack:
+                cur_fd, rel_prefix = stack.pop()
+                try:
+                    entries = sorted(os.listdir(cur_fd))
+                    for entry in entries:
+                        if entry in {".", ".."}:
+                            continue
+                        st = os.lstat(entry, dir_fd=cur_fd)
+                        rel_path = f"{rel_prefix}/{entry}" if rel_prefix else entry
+                        if stat.S_ISLNK(st.st_mode):
+                            return None, "unsafe_file"
+                        if stat.S_ISDIR(st.st_mode):
+                            sub_fd = os.open(
+                                entry,
+                                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                dir_fd=cur_fd,
+                            )
+                            stack.append((sub_fd, rel_path))
+                        elif stat.S_ISREG(st.st_mode):
+                            file_count += 1
+                            if file_count > max_files:
+                                return None, "oversize"
+                            if total_bytes + st.st_size > limit:
+                                return None, "oversize"
+                            f_fd = os.open(
+                                entry,
+                                os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW,
+                                dir_fd=cur_fd,
+                            )
+                            try:
+                                with os.fdopen(f_fd, "rb", closefd=False) as f:
+                                    data = f.read(limit - total_bytes + 1)
+                            finally:
+                                os.close(f_fd)
+                            total_bytes += len(data)
+                            if total_bytes > limit:
+                                return None, "oversize"
+                            zf.writestr(rel_path, data)
+                        else:
+                            return None, "unsafe_file"
+                finally:
+                    os.close(cur_fd)
+        return buf.getvalue(), "present"
+    except OSError:
+        return None, "intake_infrastructure"
+    finally:
+        for fd, _ in stack:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
 def collect_artifacts(
     submission_dir: Path | None,
     specs: tuple[ArtifactSpec, ...],
@@ -291,7 +370,10 @@ def collect_artifacts(
         for spec in specs:
             if "/" in spec.name or spec.name in {".", ".."}:
                 raise ValueError(f"artifact spec must be a flat leaf name: {spec.name}")
-            raw, status = _read_regular_at(dir_fd, spec.name, spec.max_bytes)
+            if spec.kind == "dir":
+                raw, status = _read_dir_zip_at(dir_fd, spec.name, spec.max_bytes)
+            else:
+                raw, status = _read_regular_at(dir_fd, spec.name, spec.max_bytes)
             if status == "present" and raw is not None:
                 payloads[spec.name] = raw
                 meta[spec.name] = {
@@ -498,8 +580,103 @@ def _paired_continuous(
     }
 
 
+def _quality_weighted_speed(pairs: dict[str, dict[str, dict]]) -> dict[str, Any]:
+    """Score speed strictly conditional on passing quality.
+
+    A failed run scores 0.0 regardless of speed. A passing run scores
+    ``clip(median_pass_time / run_time, 0.25, 2.0)`` within each matched case,
+    so faster passing runs score higher while fast-but-bad runs score 0.0.
+    """
+    per_pair_scores: dict[str, dict[str, float | None]] = {}
+    for pair_id, arms in pairs.items():
+        pass_times = [
+            float(arms[arm]["seconds"])
+            for arm in ARMS
+            if arms[arm].get("pass") is True
+            and isinstance(arms[arm].get("seconds"), (int, float))
+            and math.isfinite(arms[arm]["seconds"])
+            and float(arms[arm]["seconds"]) > 0.0
+        ]
+        ref_time = statistics.median(pass_times) if pass_times else None
+        pair_map: dict[str, float | None] = {}
+        for arm in ARMS:
+            passed = arms[arm].get("pass")
+            sec = arms[arm].get("seconds")
+            if passed is False:
+                pair_map[arm] = 0.0
+            elif (
+                passed is True
+                and ref_time is not None
+                and isinstance(sec, (int, float))
+                and math.isfinite(sec)
+                and float(sec) > 0.0
+            ):
+                pair_map[arm] = float(min(2.0, max(0.25, ref_time / float(sec))))
+            else:
+                pair_map[arm] = None
+        per_pair_scores[pair_id] = pair_map
+
+    by_arm: dict[str, dict[str, float | int | None]] = {}
+    for arm in ARMS:
+        vals = [
+            v
+            for pair_map in per_pair_scores.values()
+            if (v := pair_map[arm]) is not None
+        ]
+        secs = [
+            float(arms[arm]["seconds"])
+            for arms in pairs.values()
+            if isinstance(arms[arm].get("seconds"), (int, float))
+            and math.isfinite(arms[arm]["seconds"])
+        ]
+        by_arm[arm] = {
+            "n": len(vals),
+            "mean_score": statistics.fmean(vals) if vals else None,
+            "median_seconds": statistics.median(secs) if secs else None,
+            "mean_seconds": statistics.fmean(secs) if secs else None,
+        }
+
+    contrasts: dict[str, dict[str, Any]] = {}
+    for pos, neg in CONTRASTS:
+        diffs: list[float] = []
+        pos_vals: list[float] = []
+        neg_vals: list[float] = []
+        for pair_map in per_pair_scores.values():
+            vp, vn = pair_map[pos], pair_map[neg]
+            if vp is not None and vn is not None:
+                pos_vals.append(vp)
+                neg_vals.append(vn)
+                diffs.append(vp - vn)
+        n = len(diffs)
+        if n == 0:
+            contrasts[f"{pos}_minus_{neg}"] = {
+                "n_paired": 0,
+                "mean_diff": None,
+                "median_diff": None,
+                "se_diff": None,
+                "ci95_diff": None,
+                f"mean_{pos}": None,
+                f"mean_{neg}": None,
+            }
+        else:
+            mean_d = statistics.fmean(diffs)
+            se_d = statistics.stdev(diffs) / math.sqrt(n) if n > 1 else None
+            contrasts[f"{pos}_minus_{neg}"] = {
+                "n_paired": n,
+                "mean_diff": mean_d,
+                "median_diff": statistics.median(diffs),
+                "se_diff": se_d,
+                "ci95_diff": [mean_d - 1.96 * se_d, mean_d + 1.96 * se_d]
+                if se_d is not None
+                else None,
+                f"mean_{pos}": statistics.fmean(pos_vals),
+                f"mean_{neg}": statistics.fmean(neg_vals),
+            }
+    return {"by_arm": by_arm, "contrasts": contrasts}
+
+
 def summarize(pairs: dict[str, dict[str, dict]], paired_binary) -> dict:
-    """Summarize Protocol 5 three-arm outcome results: binary, continuous, and component audits."""
+    """Summarize Protocol 5 three-arm outcome results: binary, continuous, speed-quality, and component audits."""
     binary_contrasts = {
         f"{pos}_minus_{neg}": paired_binary(pairs, pos, neg) for pos, neg in CONTRASTS
     }
@@ -589,11 +766,13 @@ def summarize(pairs: dict[str, dict[str, dict]], paired_binary) -> dict:
     regimes = Counter(
         arms["control"].get("regime", "unknown") for arms in pairs.values()
     )
+    speed_quality = _quality_weighted_speed(pairs)
     return {
         "protocol_version": PROTOCOL_VERSION,
         "primary": "overall_and_continuous_metrics",
         "overall": binary_contrasts,
         "continuous_contrasts": continuous_contrasts,
+        "speed_quality": speed_quality,
         "components_by_arm": component_summary,
         "subcheck_failures_by_arm": subcheck_failures,
         "workflow_by_arm": workflow_by_arm,

@@ -1,17 +1,17 @@
-"""Protocol 5 (outcomes-v2) task family: product launch demand transfer and customer lifetime value.
+"""Protocol 5 (outcomes-v3) task family: product launch demand transfer and customer lifetime value.
 
-Tests domain-specific Bayesian marketing modeling and decision quality with
-`pymc-marketing` across two regimes:
+Tests Bayesian marketing modeling and decision quality across two regimes:
   - choice_launch_mvits: 80-week multi-SKU launch panel (60 pre-launch weeks,
     20 post-launch weeks) with three existing SKUs (`sku_a`, `sku_b`, `sku_c`)
-    and a newly launched `new_sku`, requiring counterfactual existing-SKU
+    and a newly launched `new_sku` that heavily cannibalizes existing SKUs
+    (~75% total displacement), requiring counterfactual existing-SKU
     estimation, cross-product displacement quantification, net incremental
     portfolio sales estimation, and a thresholded launch expansion decision.
-  - clv_rfm_holdout: customer-level transaction log (~350 customers) strictly
+  - clv_rfm_holdout: customer-level transaction log (350 customers) strictly
     split at calibration week 72 with 32-week holdout evaluation across 100
-    queried customers, testing purchase/spend modeling, frequency-spend
-    correlation auditing, aggregate holdout revenue estimation, and top-decile
-    customer prioritization.
+    queried customers, testing purchase/spend modeling with realistic dropout
+    and spend heterogeneity, aggregate holdout revenue estimation, and
+    customer-level holdout forecasting and prioritization.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from .. import best_practices as bp
 from .. import outcomes
 
 TASK_ID = "marketing-choice-clv"
-TASK_VERSION = "2.0.0"
+TASK_VERSION = "3.0.0"
 RUNTIME_PROFILE = "marketing"
 ASSESSOR_MODULE = "benchmark.tasks.marketing_choice_clv"
 
@@ -39,15 +39,14 @@ REGIMES = (
 EXISTING_SKUS = ("sku_a", "sku_b", "sku_c")
 
 ARTIFACT_SPECS = (
-    outcomes.ArtifactSpec("idata.nc", max_bytes=64 << 20, required=True, kind="netcdf"),
     outcomes.ArtifactSpec(
-        "predictive_draws.npz", max_bytes=48 << 20, required=True, kind="npz"
+        "idata.nc", max_bytes=192 << 20, required=True, kind="netcdf"
     ),
     outcomes.ArtifactSpec(
-        "decision_report.json", max_bytes=2 << 20, required=True, kind="json"
+        "predictions.npz", max_bytes=48 << 20, required=True, kind="npz"
     ),
     outcomes.ArtifactSpec(
-        "fit_summary.json", max_bytes=2 << 20, required=True, kind="json"
+        "results.json", max_bytes=2 << 20, required=True, kind="json"
     ),
     outcomes.ArtifactSpec(
         "model_pipeline.py", max_bytes=512 << 10, required=True, kind="py"
@@ -89,79 +88,59 @@ _CHOICE_PROMPT = (
 
 ## Objective
 
-Implement the modeling workflow using `pymc-marketing`.
-
 Using the 80-week portfolio sales history in `inputs/weekly_product_sales.csv`,
 the query table in `inputs/eval_queries.csv`, the decision policy in
 `inputs/decision_policy.json`, and `inputs/DATA_DICTIONARY.md`:
 
-1. Fit a Bayesian multi-product launch model to estimate how `new_sku` sales
-   affected each existing product (`sku_a`, `sku_b`, `sku_c`) and how much
-   total portfolio sales gained after accounting for cross-product demand
-   transfer.
-2. Generate natural-scale prior predictive weekly sales draws for the existing
-   products and posterior counterfactual predictions (what each existing SKU's
-   weekly sales would have been had `new_sku` never launched) for every row in
-   `inputs/eval_queries.csv`.
+1. Fit a Bayesian multi-product launch model to estimate how the launch of
+   `new_sku` affected each existing product (`sku_a`, `sku_b`, `sku_c`) and
+   how much total portfolio sales gained after accounting for cross-product
+   demand transfer.
+2. Generate posterior predictive counterfactual weekly sales draws (what each
+   existing SKU's weekly sales would have been had `new_sku` never launched)
+   for every row in `inputs/eval_queries.csv`.
 3. Quantify cumulative 20-week gross `new_sku` sales, cumulative displaced
    sales for each existing SKU, and cumulative net incremental portfolio sales
    with 90% credible intervals, and recommend `"expand"` or `"hold"` according
    to `inputs/decision_policy.json`.
 
 """
-    + bp.MODELING_STANDARDS_BLOCK
+    + bp.NEUTRAL_IO_BLOCK
     + """
+
 ## Required Deliverables (write all files inside `output/`)
 
 1. `output/idata.nc`:
-   - NetCDF inference dataset readable via `xarray.open_datatree` containing
-     `posterior` and `sample_stats` (with `diverging`) from full MCMC sampling
-     (`n_chains >= 4`, `n_draws >= 400`, `n_chains * n_draws >= 1600`).
+   - Persisted NetCDF inference data from your fitted Bayesian model.
 
-2. `output/predictive_draws.npz` (standard NumPy `.npz`, readable with
+2. `output/predictions.npz` (standard NumPy `.npz`, readable with
    `allow_pickle=False`):
-   - `prior_y_pred`: float64 array (at least 100 draws) of natural-scale prior
-     predictive weekly sales draws for existing SKUs (thousands of USD).
    - `query_ids`: 1D Unicode string array of shape `(60,)` matching every
      `query_id` in `inputs/eval_queries.csv`.
-   - `y_pred`: 3D float64 array of shape `(n_chains, n_draws, 60)` containing
-     posterior predictive draws of **counterfactual** weekly sales for each
-     queried `(week_index, sku)` had `new_sku` not launched (including
-     observation noise).
-   - `mu_pred`: 3D float64 array of shape `(n_chains, n_draws, 60)` containing
-     posterior draws of **counterfactual expected** weekly sales
-     `E[sales_sku(t) | new_sku = 0]` aligned with `query_ids`.
-   - `diverging`: 2D boolean or integer array of shape `(n_chains, n_draws)`
-     matching `output/idata.nc`.
+   - `y_pred`: float64 array of posterior predictive **counterfactual** weekly
+     sales draws (thousands of USD) for each queried `(week_index, sku)` had
+     `new_sku` not launched, aligned with `query_ids`, of shape
+     `(n_chains, n_draws, 60)` or `(n_samples, 60)`.
 
-3. `output/decision_report.json` (valid finite JSON object):
-   - `gross_new_product_sales`: float giving total observed `new_sku` sales
+3. `output/results.json` (valid finite JSON object):
+   - `cumulative_gross_new_sales`: float giving total observed `new_sku` sales
      summed across the 20 post-launch weeks (thousands of USD).
-   - `cannibalized_sales_by_sku`: object mapping `"sku_a"`, `"sku_b"`, and
-     `"sku_c"` to `{"mean": float, "ci90": [lo, hi]}` giving the posterior
-     mean and 90% credible interval (5th and 95th percentiles) of cumulative
+   - `cannibalized_by_sku`: object mapping `"sku_a"`, `"sku_b"`, and `"sku_c"`
+     to `{"mean": float, "ci90": [lower, upper]}` giving the posterior mean
+     and 90% credible interval (5th and 95th percentiles) of cumulative
      post-launch sales displaced from each existing SKU (positive values mean
      reduced sales of the existing SKU).
-   - `net_incremental_sales`: object `{"mean": float, "ci90": [lo, hi]}`
-     giving the posterior mean and 90% credible interval of cumulative 20-week
-     net incremental portfolio sales (`gross_new_product_sales` minus total
-     displaced existing-SKU sales).
-   - `launch_decision`: `"expand"` or `"hold"` based on comparing posterior
-     mean `net_incremental_sales` against
+   - `cumulative_net_incremental_sales`: object
+     `{"mean": float, "ci90": [lower, upper]}` giving the posterior mean and
+     90% credible interval of cumulative 20-week net incremental portfolio sales
+     (`cumulative_gross_new_sales` minus total displaced existing-SKU sales).
+   - `recommendation`: `"expand"` or `"hold"` based on comparing posterior mean
+     `cumulative_net_incremental_sales` against
      `min_net_incremental_sales_for_expand` in `inputs/decision_policy.json`.
 
-4. `output/fit_summary.json` (valid finite JSON object):
-   - `random_seed`: integer seed used for reproducibility.
-   - `diagnostics`: object containing `divergences_total` (int),
-     `max_rhat` (float), `min_ess_bulk` (float), and `min_ess_tail` (float).
-   - `model_notes`: concise plain-text explanation of your model specification
-     and launch recommendation.
-
-5. `output/model_pipeline.py`:
-   - Self-contained, reproducible Python script reading only from `inputs/`
-     and writing all required deliverables to `output/`.
-
-Do not modify `inputs/` or any skill files.
+4. `output/model_pipeline.py`:
+   - Self-contained Python script reading from `inputs/` and writing all
+     required deliverables to `output/`.
 """
 )
 
@@ -177,7 +156,7 @@ _CLV_DATA_DICTIONARY = """\
   `customer_id` requiring 32-week future purchase and total spend forecasts
   immediately following `calibration_end_date`.
 - `decision_policy.json`: Calibration cutoff metadata, 32-week forecast
-  horizon, currency units, and top-decile cohort size (`top_decile_size`).
+  horizon, and currency units.
 
 ## Columns
 
@@ -196,79 +175,51 @@ _CLV_PROMPT = (
 
 ## Objective
 
-Implement the modeling workflow using `pymc-marketing`.
-
 Using the calibration transaction log in `inputs/transactions.csv`, the
 evaluated customer roster in `inputs/eval_queries.csv`, the horizon settings
 in `inputs/decision_policy.json`, and `inputs/DATA_DICTIONARY.md`:
 
-1. Summarize the raw transaction log into customer-level purchase history
-   metrics through `calibration_end_date`, and audit the empirical correlation
-   between repeat purchase frequency (`N - 1`) and mean repeat order value
-   among customers with at least one repeat purchase.
-2. Fit Bayesian customer purchase-frequency and monetary-value models to the
-   calibration data.
-3. Generate natural-scale prior predictive customer spend draws and posterior
-   predictive 32-week holdout purchase and revenue forecasts for every
+1. Fit a Bayesian customer purchase-frequency and spending model to the
+   calibration transaction history through `calibration_end_date`.
+2. Generate posterior predictive 32-week holdout revenue forecasts for every
    `customer_id` in `inputs/eval_queries.csv`.
-4. Estimate aggregate 32-week holdout revenue across all 100 evaluated
-   customers and identify the top-decile (`top_decile_size = 10`) highest
-   expected holdout-revenue customers.
+3. Estimate aggregate 32-week holdout revenue across all 100 evaluated
+   customers and report each evaluated customer's expected 32-week holdout
+   purchase count and expected holdout revenue.
 
 """
-    + bp.MODELING_STANDARDS_BLOCK
+    + bp.NEUTRAL_IO_BLOCK
     + """
+
 ## Required Deliverables (write all files inside `output/`)
 
 1. `output/idata.nc`:
-   - NetCDF inference dataset readable via `xarray.open_datatree` containing
-     `posterior` and `sample_stats` (with `diverging`) from full MCMC sampling
-     of your fitted Bayesian purchase model (or combined purchase-and-spend
-     dataset) with `n_chains >= 4`, `n_draws >= 400`, and
-     `n_chains * n_draws >= 1600`.
+   - Persisted NetCDF inference data from your fitted Bayesian model.
 
-2. `output/predictive_draws.npz` (standard NumPy `.npz`, readable with
+2. `output/predictions.npz` (standard NumPy `.npz`, readable with
    `allow_pickle=False`):
-   - `prior_y_pred`: float64 array (at least 100 draws) of natural-scale prior
-     predictive customer 32-week holdout spend (or transaction spend) draws in
-     USD (non-negative).
    - `query_ids`: 1D Unicode string array of shape `(100,)` matching every
      `query_id` in `inputs/eval_queries.csv`.
-   - `y_pred`: 3D float64 array of shape `(n_chains, n_draws, 100)` containing
-     posterior predictive draws of each evaluated customer's total 32-week
-     holdout revenue in USD (non-negative), aligned with `query_ids`.
-   - `mu_pred`: 3D float64 array of shape `(n_chains, n_draws, 100)` containing
-     posterior draws of each evaluated customer's conditional expected 32-week
-     holdout purchase count `E[N_32w | theta, x_i]` (non-negative), aligned
-     with `query_ids`.
-   - `diverging`: 2D boolean or integer array of shape `(n_chains, n_draws)`
-     matching `output/idata.nc`.
+   - `y_pred`: float64 array of posterior predictive draws of each evaluated
+     customer's total 32-week holdout revenue in USD (non-negative), aligned
+     with `query_ids`, of shape `(n_chains, n_draws, 100)` or
+     `(n_samples, 100)`.
 
-3. `output/decision_report.json` (valid finite JSON object):
-   - `spend_frequency_correlation`: float giving the sample Pearson
-     correlation between calibration repeat purchase frequency (`N - 1`) and
-     mean repeat order value among customers in `inputs/transactions.csv` with
-     at least one repeat purchase (`frequency >= 1`).
-   - `top_decile_customer_ids`: list of 10 unique `customer_id` strings from
-     `inputs/eval_queries.csv` predicted to generate the highest 32-week
-     holdout revenue.
-   - `expected_total_holdout_revenue`: object `{"mean": float, "ci90": [lo, hi]}`
-     giving the posterior mean and 90% credible interval (5th and 95th
-     percentiles) of aggregate 32-week holdout revenue summed across all 100
-     customers in `inputs/eval_queries.csv` (USD).
+3. `output/results.json` (valid finite JSON object):
+   - `expected_total_holdout_revenue`: object
+     `{"mean": float, "ci90": [lower, upper]}` giving the posterior mean and
+     90% credible interval (5th and 95th percentiles) of aggregate 32-week
+     holdout revenue summed across all 100 customers in
+     `inputs/eval_queries.csv` (USD).
+   - `customer_predictions`: object mapping every `customer_id` in
+     `inputs/eval_queries.csv` (100 customers) to
+     `{"expected_purchases": float, "expected_revenue": float}` giving the
+     posterior mean expected 32-week holdout purchase count and total holdout
+     revenue in USD.
 
-4. `output/fit_summary.json` (valid finite JSON object):
-   - `random_seed`: integer seed used for reproducibility.
-   - `diagnostics`: object containing `divergences_total` (int),
-     `max_rhat` (float), `min_ess_bulk` (float), and `min_ess_tail` (float).
-   - `model_notes`: concise plain-text explanation of your RFM preparation,
-     frequency-spend audit, and forecasting workflow.
-
-5. `output/model_pipeline.py`:
-   - Self-contained, reproducible Python script reading only from `inputs/`
-     and writing all required deliverables to `output/`.
-
-Do not modify `inputs/` or any skill files.
+4. `output/model_pipeline.py`:
+   - Self-contained Python script reading from `inputs/` and writing all
+     required deliverables to `output/`.
 """
 )
 
@@ -304,7 +255,7 @@ def _build_choice_launch_case(
     betas = {"sku_a": beta_a, "sku_b": beta_b, "sku_c": beta_c}
     beta_new = 1.0 - (beta_a + beta_b + beta_c)
 
-    # Post-launch weekly sales of new_sku (ramps up then varies across weeks for strong identification)
+    # Post-launch weekly sales of new_sku
     new_sku = np.zeros(t_total, dtype=np.float64)
     ramp = np.linspace(0.65, 1.0, 4)
     post_vals = np.zeros(t_post, dtype=np.float64)
@@ -384,7 +335,7 @@ def _build_choice_launch_case(
         "post_launch_start_week": t_pre,
         "min_net_incremental_sales_for_expand": threshold,
         "decision_rule": (
-            "Recommend 'expand' if posterior mean net_incremental_sales >= "
+            "Recommend 'expand' if posterior mean cumulative_net_incremental_sales >= "
             "min_net_incremental_sales_for_expand, else 'hold'."
         ),
     }
@@ -465,8 +416,6 @@ def _bgnbd_expected_holdout_purchases(
         return 0.0
     if p_drop <= 1e-9:
         return lam * holdout_weeks
-    # Under BG/NBD, a customer alive at T_cal remains alive until the first post-purchase
-    # dropout event; expected future purchases in horizon h is (1 - exp(-p * lam * h)) / p.
     return float((1.0 - math.exp(-p_drop * lam * holdout_weeks)) / p_drop)
 
 
@@ -594,17 +543,6 @@ def _build_clv_rfm_case(seed: int, rng: np.random.Generator) -> outcomes.Outcome
     # Sort calibration transactions chronologically
     tx_rows.sort(key=lambda r: (r["transaction_date"], r["customer_id"]))
 
-    # Compute exact sample Pearson correlation among repeat buyers (frequency >= 1)
-    rep_freqs = np.array(
-        [c["cal_frequency"] for c in customers if c["cal_frequency"] >= 1],
-        dtype=np.float64,
-    )
-    rep_spends = np.array(
-        [c["cal_mean_repeat_spend"] for c in customers if c["cal_frequency"] >= 1],
-        dtype=np.float64,
-    )
-    true_sf_corr = float(np.corrcoef(rep_freqs, rep_spends)[0, 1])
-
     # Stratified sample of Q = 100 customers across calibration repeat frequency quantiles
     sorted_cust = sorted(
         customers, key=lambda c: (c["cal_frequency"], c["customer_id"])
@@ -630,6 +568,10 @@ def _build_clv_rfm_case(seed: int, rng: np.random.Generator) -> outcomes.Outcome
                 "holdout_revenue": c["holdout_revenue"],
                 "true_exp_purchases": c["true_exp_purchases"],
                 "true_exp_revenue": c["true_exp_revenue"],
+                "lam_week": c["lam_week"],
+                "p_drop": c["p_drop"],
+                "nu": c["nu"],
+                "alive_at_cal_end": c["alive_at_cal_end"],
             }
         )
 
@@ -650,7 +592,6 @@ def _build_clv_rfm_case(seed: int, rng: np.random.Generator) -> outcomes.Outcome
         lam_w = c["lam_week"]
         p_d = c["p_drop"]
         nu_i = c["nu"]
-        # Simulate exact BG/NBD + Gamma-Gamma holdout draws from true latent customer parameters
         for m in range(m_draws):
             t_cur = 0.0
             n_k = 0
@@ -688,7 +629,6 @@ def _build_clv_rfm_case(seed: int, rng: np.random.Generator) -> outcomes.Outcome
         "calibration_end_week": cal_weeks,
         "holdout_weeks": holdout_weeks,
         "holdout_days": holdout_days,
-        "top_decile_size": 10,
     }
 
     inputs = {
@@ -711,7 +651,7 @@ def _build_clv_rfm_case(seed: int, rng: np.random.Generator) -> outcomes.Outcome
         "n_customers": n_customers,
         "cal_weeks": cal_weeks,
         "holdout_weeks": holdout_weeks,
-        "true_spend_frequency_correlation": true_sf_corr,
+        "p_gg": p_gg,
         "realized_total_holdout_revenue": realized_total_rev,
         "true_expected_total_holdout_revenue": true_exp_total_rev,
         "oracle_top10_mean_rev": oracle_top10_mean_rev,
@@ -765,161 +705,129 @@ def _extract_interval_stat(obj: Any) -> tuple[float, float, float] | None:
     return float(mean), float(lo), float(hi)
 
 
+def _check_optional_prior_predictive(
+    prior_arrays: dict[str, np.ndarray],
+    *,
+    regime: str,
+) -> dict[str, Any]:
+    """Verify prior_predictive plausibility when persisted in output/idata.nc."""
+    if not prior_arrays:
+        return {
+            "pass": True,
+            "checks": {"prior_predictive_in_idata": False},
+            "metrics": {},
+        }
+
+    arr = next(iter(prior_arrays.values()))
+    if regime == "choice_launch_mvits":
+        nat = bp.check_prior_predictive_bounds(
+            arr,
+            lower_plausible=5.0,
+            upper_plausible=350.0,
+            positive_only=False,
+            min_draws=100,
+            max_extreme_frac=0.30,
+        )
+        if nat["pass"]:
+            return nat
+        # MVITS internally scales y by max sales (~0.05..20)
+        scaled = bp.check_prior_predictive_bounds(
+            arr,
+            lower_plausible=0.05,
+            upper_plausible=20.0,
+            positive_only=False,
+            min_draws=100,
+            max_extreme_frac=0.30,
+        )
+        return scaled if scaled["pass"] else nat
+
+    return bp.check_prior_predictive_bounds(
+        arr,
+        lower_plausible=0.0,
+        upper_plausible=25000.0,
+        positive_only=True,
+        min_draws=100,
+        max_extreme_frac=0.35,
+    )
+
+
 def _parse_common_artifacts(
     artifacts: dict[str, bytes],
     statuses: dict[str, str],
     expected_qids: list[str],
+    *,
+    regime: str,
 ) -> dict[str, Any]:
     all_present = all(statuses.get(spec.name) == "present" for spec in ARTIFACT_SPECS)
-    npz_data, npz_ok = bp.load_npz_safe(artifacts.get("predictive_draws.npz"))
-    report, report_ok = bp.parse_json_bytes(artifacts.get("decision_report.json"))
-    summary, summary_ok = bp.parse_json_bytes(artifacts.get("fit_summary.json"))
-    hygiene_checks, script_text, _ = bp.check_script_hygiene(
+    npz_data, npz_ok = bp.load_npz_safe(artifacts.get("predictions.npz"))
+    results, results_ok = bp.parse_json_bytes(artifacts.get("results.json"))
+    hygiene_checks, script_text, script_tree = bp.check_script_hygiene(
         artifacts.get("model_pipeline.py"),
-        required_libraries=("pymc_marketing",),
+        required_libraries=(),
     )
 
     n_q = len(expected_qids)
     pred_valid = False
-    y_pred = None
-    mu_pred = None
-    diverging = None
-    prior_y_pred = None
-    exp_chains: int | None = None
-    exp_draws: int | None = None
-    exp_div: int | None = None
+    flat_y: np.ndarray | None = None
 
     if npz_ok and npz_data is not None:
-        required_keys = {"query_ids", "y_pred", "mu_pred", "diverging"}
-        if required_keys.issubset(npz_data.keys()):
+        if {"query_ids", "y_pred"}.issubset(npz_data.keys()):
             qids_raw = npz_data["query_ids"]
             yp_raw = npz_data["y_pred"]
-            mp_raw = npz_data["mu_pred"]
-            div_raw = npz_data["diverging"]
             if (
                 qids_raw.ndim == 1
                 and len(qids_raw) == n_q
-                and yp_raw.ndim == 3
-                and mp_raw.ndim == 3
-                and yp_raw.shape == mp_raw.shape
-                and yp_raw.shape[2] == n_q
-                and div_raw.ndim == 2
-                and div_raw.shape == yp_raw.shape[:2]
+                and yp_raw.ndim in (2, 3)
+                and yp_raw.shape[-1] == n_q
             ):
                 qid_list = [str(x) for x in qids_raw.tolist()]
                 if len(set(qid_list)) == n_q and set(qid_list) == set(expected_qids):
                     idx_map = {q: i for i, q in enumerate(qid_list)}
                     order = [idx_map[q] for q in expected_qids]
-                    y_pred = np.asarray(yp_raw[:, :, order], dtype=np.float64)
-                    mu_pred = np.asarray(mp_raw[:, :, order], dtype=np.float64)
-                    diverging = np.asarray(div_raw)
+                    ordered = np.asarray(yp_raw[..., order], dtype=np.float64)
+                    reshaped = ordered.reshape(-1, n_q)
                     if (
-                        np.all(np.isfinite(y_pred))
-                        and np.all(np.isfinite(mu_pred))
-                        and np.all(np.isfinite(diverging.astype(np.float64)))
+                        reshaped.shape[0] >= 400
+                        and np.all(np.isfinite(reshaped))
+                        and float(np.mean(np.std(reshaped, axis=0))) > 1e-3
                     ):
+                        flat_y = reshaped
                         pred_valid = True
-                        exp_chains, exp_draws = (
-                            int(y_pred.shape[0]),
-                            int(y_pred.shape[1]),
-                        )
-                        exp_div = int(np.sum(diverging.astype(bool)))
-        if "prior_y_pred" in npz_data:
-            prior_y_pred = np.asarray(npz_data["prior_y_pred"], dtype=np.float64)
 
     idata_meta = bp.verify_idata_netcdf(
         artifacts.get("idata.nc"),
         min_chains=4,
         min_draws=400,
         min_total_draws=1600,
-        expected_chains=exp_chains,
-        expected_draws=exp_draws,
-        expected_divergences=exp_div,
-        extract_prior_predictive=(prior_y_pred is None),
+        extract_prior_predictive=True,
     )
 
-    if prior_y_pred is None and idata_meta["prior_predictive_arrays"]:
-        first_pp = next(iter(idata_meta["prior_predictive_arrays"].values()))
-        prior_y_pred = np.asarray(first_pp, dtype=np.float64)
-
-    workflow = bp.score_tier_b_workflow(
-        script_text, idata_meta, runtime_profile=RUNTIME_PROFILE
+    best_practices_comp = bp.evaluate_best_practices(
+        script_text,
+        idata_meta,
+        runtime_profile=RUNTIME_PROFILE,
+        tree=script_tree,
+        require_prior_predictive=True,
+        require_posterior_predictive=True,
+        explicit_seed_ok=hygiene_checks["explicit_seed"],
     )
-
-    seed_ok = bool(
-        summary_ok
-        and summary is not None
-        and isinstance(summary.get("random_seed"), int)
-        and not isinstance(summary.get("random_seed"), bool)
+    prior_scale_comp = _check_optional_prior_predictive(
+        idata_meta.get("prior_predictive_arrays", {}),
+        regime=regime,
     )
-    artifacts_checks = {
-        "all_required_present": all_present,
-        "npz_valid": pred_valid,
-        "decision_report_json_valid": report_ok,
-        "fit_summary_json_valid": summary_ok and seed_ok,
-        "idata_valid": bool(idata_meta["valid"]),
-        **hygiene_checks,
-    }
+    if idata_meta.get("prior_predictive_arrays"):
+        best_practices_comp["checks"]["prior_predictive_plausible"] = bool(
+            prior_scale_comp["pass"]
+        )
+        best_practices_comp["pass"] = all(best_practices_comp["checks"].values())
 
-    return {
-        "artifacts_comp": {
-            "pass": all(artifacts_checks.values()),
-            "checks": artifacts_checks,
-        },
-        "pred_valid": pred_valid,
-        "y_pred": y_pred,
-        "mu_pred": mu_pred,
-        "diverging": diverging,
-        "prior_y_pred": prior_y_pred,
-        "report": report,
-        "report_ok": report_ok,
-        "summary": summary,
-        "summary_ok": summary_ok,
-        "workflow": workflow,
-    }
-
-
-def _evaluate_choice_launch(
-    artifacts: dict[str, bytes],
-    statuses: dict[str, str],
-    hidden: dict,
-) -> dict:
-    queries = hidden["queries"]
-    n_q = len(queries)
-    expected_qids = [q["query_id"] for q in queries]
-    y_cf_true = np.array([q["y_cf_true"] for q in queries], dtype=np.float64)
-    mu_cf_true = np.array([q["mu_cf_true"] for q in queries], dtype=np.float64)
-
-    common = _parse_common_artifacts(artifacts, statuses, expected_qids)
-    pred_valid = common["pred_valid"]
-    y_pred = common["y_pred"]
-    mu_pred = common["mu_pred"]
-    diverging = common["diverging"]
-    report = common["report"]
-    report_ok = common["report_ok"]
-    summary = common["summary"]
-    summary_ok = common["summary_ok"]
-    workflow = common["workflow"]
-
-    prior_comp = bp.check_prior_predictive_bounds(
-        common["prior_y_pred"],
-        lower_plausible=5.0,
-        upper_plausible=350.0,
-        positive_only=True,
-        min_draws=100,
-        max_extreme_frac=0.30,
-    )
-
-    reported_diag = (
-        summary.get("diagnostics")
-        if (summary_ok and isinstance(summary, dict))
-        else None
-    )
-    if pred_valid and mu_pred is not None and diverging is not None:
+    anchor_cube = idata_meta.get("posterior_anchor_cube")
+    div_arr = idata_meta.get("diverging_array")
+    if anchor_cube is not None and div_arr is not None:
         mcmc_comp = bp.evaluate_mcmc_faithfulness(
-            mu_pred,
-            diverging,
-            reported_diag,
+            anchor_cube,
+            div_arr,
+            None,
             min_chains=4,
             min_draws=400,
             min_total_draws=1600,
@@ -931,6 +839,59 @@ def _evaluate_choice_launch(
         )
     else:
         mcmc_comp = {"pass": False, "checks": {"valid_shape": False}, "metrics": {}}
+
+    workflow = bp.score_tier_b_workflow(
+        script_text,
+        idata_meta,
+        runtime_profile=RUNTIME_PROFILE,
+        tree=script_tree,
+        pymc_dims_applicable=False,
+        log_likelihood_applicable=False,
+        preliz_applicable=False,
+    )
+
+    artifacts_checks = {
+        "all_required_present": all_present,
+        "npz_valid": pred_valid,
+        "results_json_valid": results_ok,
+        "idata_valid": bool(idata_meta["valid"]),
+        **hygiene_checks,
+    }
+
+    return {
+        "artifacts_comp": {
+            "pass": all(artifacts_checks.values()),
+            "checks": artifacts_checks,
+        },
+        "best_practices_comp": best_practices_comp,
+        "prior_scale_comp": prior_scale_comp,
+        "mcmc_comp": mcmc_comp,
+        "pred_valid": pred_valid,
+        "flat_y": flat_y,
+        "results": results,
+        "results_ok": results_ok,
+        "workflow": workflow,
+    }
+
+
+def _evaluate_choice_launch(
+    artifacts: dict[str, bytes],
+    statuses: dict[str, str],
+    hidden: dict,
+) -> dict:
+    queries = hidden["queries"]
+    expected_qids = [q["query_id"] for q in queries]
+    y_cf_true = np.array([q["y_cf_true"] for q in queries], dtype=np.float64)
+    mu_cf_true = np.array([q["mu_cf_true"] for q in queries], dtype=np.float64)
+
+    common = _parse_common_artifacts(
+        artifacts, statuses, expected_qids, regime="choice_launch_mvits"
+    )
+    pred_valid = common["pred_valid"]
+    flat_y = common["flat_y"]
+    results = common["results"]
+    results_ok = common["results_ok"]
+    workflow = common["workflow"]
 
     # Counterfactual prediction quality
     oracle_crps = float(hidden["oracle"]["overall_crps"])
@@ -946,15 +907,13 @@ def _evaluate_choice_launch(
         "oracle_crps": oracle_crps,
         "naive_crps": naive_crps,
     }
-    if pred_valid and y_pred is not None and mu_pred is not None:
-        flat_y = y_pred.reshape(-1, n_q)
-        flat_mu = mu_pred.reshape(-1, n_q)
+    if pred_valid and flat_y is not None:
         obs_crps = float(np.mean(bp.empirical_crps(flat_y, y_cf_true)))
         crps_ratio = obs_crps / max(oracle_crps, 1e-6)
         q10 = np.quantile(flat_y, 0.10, axis=0)
         q90 = np.quantile(flat_y, 0.90, axis=0)
         cov80 = float(np.mean((y_cf_true >= q10) & (y_cf_true <= q90)))
-        mu_mae = float(np.mean(np.abs(np.mean(flat_mu, axis=0) - mu_cf_true)))
+        mu_mae = float(np.mean(np.abs(np.mean(flat_y, axis=0) - mu_cf_true)))
 
         cf_checks["beats_naive_crps"] = obs_crps < 0.85 * naive_crps
         cf_checks["crps_ratio_ok"] = crps_ratio <= 1.50
@@ -984,15 +943,15 @@ def _evaluate_choice_launch(
         "net_incremental_schema_valid": False,
         "net_incremental_accurate": False,
         "net_incremental_ci90_covers_true": False,
-        "launch_decision_correct": False,
+        "recommendation_correct": False,
     }
     inc_metrics: dict[str, float] = {
         "true_gross_new_sales": true_gross,
         "true_net_incremental_sales": true_net,
     }
 
-    if report_ok and report is not None:
-        rep_gross = report.get("gross_new_product_sales")
+    if results_ok and results is not None:
+        rep_gross = results.get("cumulative_gross_new_sales")
         if (
             isinstance(rep_gross, (int, float))
             and not isinstance(rep_gross, bool)
@@ -1003,7 +962,7 @@ def _evaluate_choice_launch(
                 abs(float(rep_gross) - true_gross) <= 0.02 * true_gross
             )
 
-        cann_map = report.get("cannibalized_sales_by_sku")
+        cann_map = results.get("cannibalized_by_sku")
         if isinstance(cann_map, dict):
             parsed = {
                 sku: _extract_interval_stat(cann_map.get(sku)) for sku in EXISTING_SKUS
@@ -1026,7 +985,9 @@ def _evaluate_choice_launch(
                     err_b <= 55.0 and err_c <= 45.0
                 )
 
-        net_stat = _extract_interval_stat(report.get("net_incremental_sales"))
+        net_stat = _extract_interval_stat(
+            results.get("cumulative_net_incremental_sales")
+        )
         if net_stat is not None:
             net_mean, net_lo, net_hi = net_stat
             inc_metrics["reported_net_incremental_sales"] = net_mean
@@ -1038,14 +999,13 @@ def _evaluate_choice_launch(
                 abs(net_mean - true_net) <= max(70.0, 0.28 * true_net)
                 and net_mean < 0.70 * true_gross
             )
-            # Allow a small buffer on 90% CI endpoints to prevent rare sampling jitter flakes
             width = max(net_hi - net_lo, 20.0)
             inc_checks["net_incremental_ci90_covers_true"] = (
                 (net_lo - 0.35 * width) <= true_net <= (net_hi + 0.35 * width)
             )
 
-        dec = report.get("launch_decision")
-        inc_checks["launch_decision_correct"] = (
+        dec = results.get("recommendation")
+        inc_checks["recommendation_correct"] = (
             isinstance(dec, str) and dec.strip().lower() == true_decision
         )
 
@@ -1053,8 +1013,8 @@ def _evaluate_choice_launch(
 
     components = {
         "artifacts_and_idata": common["artifacts_comp"],
-        "prior_predictive": prior_comp,
-        "mcmc_faithfulness": mcmc_comp,
+        "best_practices": common["best_practices_comp"],
+        "mcmc_faithfulness": common["mcmc_comp"],
         "counterfactual_predictions": cf_comp,
         "incrementality_and_decision": inc_comp,
     }
@@ -1063,8 +1023,9 @@ def _evaluate_choice_launch(
     reason = "pass" if overall_pass else f"failed:{','.join(failed)}"
 
     metrics: dict[str, float] = {
-        **prior_comp.get("metrics", {}),
-        **mcmc_comp.get("metrics", {}),
+        **common["best_practices_comp"].get("metrics", {}),
+        **common["prior_scale_comp"].get("metrics", {}),
+        **common["mcmc_comp"].get("metrics", {}),
         **cf_metrics,
         **inc_metrics,
         "tier_b_score": float(workflow["tier_b_score"]),
@@ -1078,59 +1039,75 @@ def _evaluate_choice_launch(
     }
 
 
+def _tie_averaged_top_k_mean(
+    scores: dict[str, float], realized: dict[str, float], k: int = 10
+) -> float:
+    """Compute expected realized mean of top-k items, averaging uniformly across ties."""
+    ordered = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
+    cutoff = ordered[k - 1][1]
+    strictly_above = [realized[cid] for cid, sc in ordered if sc > cutoff + 1e-12]
+    tied = [realized[cid] for cid, sc in ordered if abs(sc - cutoff) <= 1e-12]
+    rem = k - len(strictly_above)
+    total = sum(strictly_above) + rem * float(np.mean(tied))
+    return float(total / k)
+
+
 def _evaluate_clv_rfm(
     artifacts: dict[str, bytes],
     statuses: dict[str, str],
     hidden: dict,
 ) -> dict:
     queries = hidden["queries"]
-    n_q = len(queries)
     expected_qids = [q["query_id"] for q in queries]
+    expected_cids = [q["customer_id"] for q in queries]
     y_rev_true = np.array([q["holdout_revenue"] for q in queries], dtype=np.float64)
     y_cnt_true = np.array([q["holdout_purchases"] for q in queries], dtype=np.float64)
     cid_to_rev = {q["customer_id"]: float(q["holdout_revenue"]) for q in queries}
 
-    common = _parse_common_artifacts(artifacts, statuses, expected_qids)
+    common = _parse_common_artifacts(
+        artifacts, statuses, expected_qids, regime="clv_rfm_holdout"
+    )
     pred_valid = common["pred_valid"]
-    y_pred = common["y_pred"]
-    mu_pred = common["mu_pred"]
-    diverging = common["diverging"]
-    report = common["report"]
-    report_ok = common["report_ok"]
-    summary = common["summary"]
-    summary_ok = common["summary_ok"]
+    flat_y = common["flat_y"]
+    results = common["results"]
+    results_ok = common["results_ok"]
     workflow = common["workflow"]
 
-    prior_comp = bp.check_prior_predictive_bounds(
-        common["prior_y_pred"],
-        lower_plausible=0.0,
-        upper_plausible=25000.0,
-        positive_only=True,
-        min_draws=100,
-        max_extreme_frac=0.35,
-    )
-
-    reported_diag = (
-        summary.get("diagnostics")
-        if (summary_ok and isinstance(summary, dict))
-        else None
-    )
-    if pred_valid and mu_pred is not None and diverging is not None:
-        mcmc_comp = bp.evaluate_mcmc_faithfulness(
-            mu_pred,
-            diverging,
-            reported_diag,
-            min_chains=4,
-            min_draws=400,
-            min_total_draws=1600,
-            max_rhat=1.015,
-            min_ess_bulk=400.0,
-            min_ess_tail=300.0,
-            max_mcse_over_sd=0.06,
-            max_estimands=25,
-        )
-    else:
-        mcmc_comp = {"pass": False, "checks": {"valid_shape": False}, "metrics": {}}
+    # Parse customer_predictions once for purchase MAE and top-decile ranking
+    cust_preds_ok = False
+    pred_purchases: np.ndarray | None = None
+    pred_revenues: dict[str, float] = {}
+    if results_ok and results is not None:
+        raw_cp = results.get("customer_predictions")
+        if isinstance(raw_cp, dict) and set(expected_cids).issubset(raw_cp.keys()):
+            p_list: list[float] = []
+            r_map: dict[str, float] = {}
+            all_ok = True
+            for cid in expected_cids:
+                entry = raw_cp.get(cid)
+                if not isinstance(entry, dict):
+                    all_ok = False
+                    break
+                ep = entry.get("expected_purchases")
+                er = entry.get("expected_revenue")
+                if not (
+                    isinstance(ep, (int, float))
+                    and not isinstance(ep, bool)
+                    and math.isfinite(float(ep))
+                    and float(ep) >= -1e-6
+                    and isinstance(er, (int, float))
+                    and not isinstance(er, bool)
+                    and math.isfinite(float(er))
+                    and float(er) >= -1e-6
+                ):
+                    all_ok = False
+                    break
+                p_list.append(max(0.0, float(ep)))
+                r_map[cid] = max(0.0, float(er))
+            if all_ok:
+                cust_preds_ok = True
+                pred_purchases = np.array(p_list, dtype=np.float64)
+                pred_revenues = r_map
 
     # Customer-level holdout forecasting accuracy
     oracle_crps = float(hidden["oracle"]["overall_crps"])
@@ -1149,68 +1126,50 @@ def _evaluate_clv_rfm(
         "naive_crps": naive_crps,
         "naive_purchase_mae": naive_purchase_mae,
     }
-    if pred_valid and y_pred is not None and mu_pred is not None:
-        non_neg = float(np.min(y_pred)) >= -1e-6 and float(np.min(mu_pred)) >= -1e-6
+    if pred_valid and flat_y is not None:
+        non_neg = float(np.min(flat_y)) >= -1e-6
         acc_checks["non_negative_predictions"] = non_neg
-        flat_y = np.maximum(0.0, y_pred.reshape(-1, n_q))
-        flat_mu = np.maximum(0.0, mu_pred.reshape(-1, n_q))
+        flat_y_pos = np.maximum(0.0, flat_y)
 
-        obs_crps = float(np.mean(bp.empirical_crps(flat_y, y_rev_true)))
+        obs_crps = float(np.mean(bp.empirical_crps(flat_y_pos, y_rev_true)))
         crps_ratio = obs_crps / max(oracle_crps, 1e-6)
-        pred_cnt_mean = np.mean(flat_mu, axis=0)
-        purchase_mae = float(np.mean(np.abs(pred_cnt_mean - y_cnt_true)))
-
         acc_checks["beats_naive_crps"] = obs_crps < 0.85 * naive_crps
         acc_checks["crps_ratio_ok"] = crps_ratio <= 1.55
-        acc_checks["purchase_mae_beats_naive"] = (
-            purchase_mae < 0.85 * naive_purchase_mae
-        )
         acc_metrics.update(
             {
                 "holdout_rev_crps": obs_crps,
                 "holdout_rev_crps_ratio": crps_ratio,
-                "holdout_purchase_mae": purchase_mae,
             }
         )
+
+    if cust_preds_ok and pred_purchases is not None:
+        purchase_mae = float(np.mean(np.abs(pred_purchases - y_cnt_true)))
+        acc_checks["purchase_mae_beats_naive"] = (
+            purchase_mae < 0.85 * naive_purchase_mae
+        )
+        acc_metrics["holdout_purchase_mae"] = purchase_mae
+
     acc_comp = {"pass": all(acc_checks.values()), "checks": acc_checks}
 
-    # Spend-frequency audit, aggregate revenue calibration, and top-decile ranking lift
-    true_corr = float(hidden["true_spend_frequency_correlation"])
+    # Aggregate revenue calibration and top-decile ranking lift
     realized_total = float(hidden["realized_total_holdout_revenue"])
     true_exp_total = float(hidden["true_expected_total_holdout_revenue"])
     overall_mean_rev = float(hidden["overall_mean_rev"])
     oracle_top10_mean = float(hidden["oracle_top10_mean_rev"])
 
     dec_checks = {
-        "spend_frequency_corr_accurate": False,
         "aggregate_revenue_schema_valid": False,
         "aggregate_revenue_calibrated": False,
-        "top_decile_schema_valid": False,
+        "customer_predictions_schema_valid": cust_preds_ok,
         "top_decile_lift_ok": False,
     }
     dec_metrics: dict[str, float] = {
-        "true_spend_frequency_corr": true_corr,
         "realized_total_holdout_revenue": realized_total,
         "true_expected_total_holdout_revenue": true_exp_total,
     }
 
-    if report_ok and report is not None:
-        rep_corr = report.get("spend_frequency_correlation")
-        if (
-            isinstance(rep_corr, (int, float))
-            and not isinstance(rep_corr, bool)
-            and math.isfinite(float(rep_corr))
-            and -1.0 <= float(rep_corr) <= 1.0
-        ):
-            dec_metrics["reported_spend_frequency_corr"] = float(rep_corr)
-            dec_metrics["spend_frequency_corr_abs_err"] = abs(
-                float(rep_corr) - true_corr
-            )
-            dec_checks["spend_frequency_corr_accurate"] = (
-                abs(float(rep_corr) - true_corr) <= 0.06
-            )
-
-        agg_stat = _extract_interval_stat(report.get("expected_total_holdout_revenue"))
+    if results_ok and results is not None:
+        agg_stat = _extract_interval_stat(results.get("expected_total_holdout_revenue"))
         if agg_stat is not None:
             agg_mean, agg_lo, agg_hi = agg_stat
             dec_metrics["reported_total_holdout_revenue"] = agg_mean
@@ -1223,7 +1182,6 @@ def _evaluate_clv_rfm(
                 and (agg_hi - agg_lo) > 10.0
                 and agg_lo >= 0.0
             )
-            # Check mean accuracy against both true expected and realized total, plus CI plausibility
             ci_band_ok = agg_lo <= 1.25 * max(
                 realized_total, true_exp_total
             ) and agg_hi >= 0.75 * min(realized_total, true_exp_total)
@@ -1231,38 +1189,31 @@ def _evaluate_clv_rfm(
                 rel_err_real <= 0.25 and rel_err_exp <= 0.22 and ci_band_ok
             )
 
-        top_ids = report.get("top_decile_customer_ids")
-        if (
-            isinstance(top_ids, list)
-            and len(top_ids) == 10
-            and all(isinstance(c, str) for c in top_ids)
-            and len(set(top_ids)) == 10
-            and all(c in cid_to_rev for c in top_ids)
-        ):
-            dec_checks["top_decile_schema_valid"] = True
-            top10_mean_rev = float(np.mean([cid_to_rev[c] for c in top_ids]))
-            lift = top10_mean_rev / max(overall_mean_rev, 1e-6)
-            oracle_capture = top10_mean_rev / max(oracle_top10_mean, 1e-6)
-            dec_metrics["top_decile_realized_lift"] = lift
-            dec_metrics["top_decile_oracle_capture"] = oracle_capture
-            dec_checks["top_decile_lift_ok"] = lift >= 1.60 and oracle_capture >= 0.50
+    if cust_preds_ok and pred_revenues:
+        top10_mean_rev = _tie_averaged_top_k_mean(pred_revenues, cid_to_rev, k=10)
+        lift = top10_mean_rev / max(overall_mean_rev, 1e-6)
+        oracle_capture = top10_mean_rev / max(oracle_top10_mean, 1e-6)
+        dec_metrics["top_decile_realized_lift"] = lift
+        dec_metrics["top_decile_oracle_capture"] = oracle_capture
+        dec_checks["top_decile_lift_ok"] = lift >= 1.60 and oracle_capture >= 0.50
 
     dec_comp = {"pass": all(dec_checks.values()), "checks": dec_checks}
 
     components = {
         "artifacts_and_idata": common["artifacts_comp"],
-        "prior_predictive": prior_comp,
-        "mcmc_faithfulness": mcmc_comp,
+        "best_practices": common["best_practices_comp"],
+        "mcmc_faithfulness": common["mcmc_comp"],
         "clv_holdout_accuracy": acc_comp,
-        "clv_decision_and_audit": dec_comp,
+        "clv_decision_and_ranking": dec_comp,
     }
     overall_pass = all(c["pass"] for c in components.values())
     failed = [name for name, c in components.items() if not c["pass"]]
     reason = "pass" if overall_pass else f"failed:{','.join(failed)}"
 
     metrics: dict[str, float] = {
-        **prior_comp.get("metrics", {}),
-        **mcmc_comp.get("metrics", {}),
+        **common["best_practices_comp"].get("metrics", {}),
+        **common["prior_scale_comp"].get("metrics", {}),
+        **common["mcmc_comp"].get("metrics", {}),
         **acc_metrics,
         **dec_metrics,
         "tier_b_score": float(workflow["tier_b_score"]),

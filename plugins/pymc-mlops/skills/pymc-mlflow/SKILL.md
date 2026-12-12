@@ -17,6 +17,9 @@ is this skill's name; the optional integration module is
 
 ## Choose the integration
 
+Read only the 1 reference file directly needed for the task; do not exhaustively
+read sibling references:
+
 | Need | Reference |
 |---|---|
 | Track ordinary PyMC models without installing PyMC-Marketing | [Manual tracking and DataTree artifacts](references/tracking.md) |
@@ -27,17 +30,9 @@ Examples target PyMC 6/DataTree and modern ArviZ. PyMC-Marketing `1.3–1.5` req
 PyMC `>=6.4.0,<6.5.0`, `pymc-extras >=0.16.0,<0.17.0`, and ArviZ `>=1.2.0,<2.0` (`1.2.0` required PyMC `>=6.3.1,<6.4.0`); MLflow is a separate optional
 installation. Inspect installed versions and signatures before enabling
 integration. Do not downgrade or replace a working modeling environment just to
-use autologging. Direct MLflow tracking does not require PyMC-Marketing.
-
-For **new custom models**, prefer `pymc.dims` distributions and named operations
-when installed versions support the required workflow. Never rewrite an existing
-fitted model for tracking. Retain ordinary PyMC for established models or concrete
-compatibility limitations and state why; preserve package-managed MMM/CLV APIs.
-Dimension names govern broadcasting, not coordinate-value alignment: align inputs
-yourself and make tensor conversion and axis order explicit at ordinary-tensor
-boundaries.
-
-The [generic tracking example](references/tracking.md) records its target stack and compatibility limits.
+use autologging. Never rewrite an existing fitted model for tracking, and
+preserve package-managed MMM/CLV APIs. Direct MLflow tracking does not require
+PyMC-Marketing.
 
 ## Preserve the fit before interpreting it
 
@@ -74,10 +69,11 @@ The [generic tracking example](references/tracking.md) records its target stack 
 
 - A posterior NetCDF file is inference output, not an executable generic PyMC
   model, preprocessing pipeline or prediction endpoint.
-- PyMC-Marketing supports native model restoration. MMM additionally has an
-  MLflow prediction wrapper, but release `1.2.0–1.5.0`'s built-in point/posterior-prediction
-  route fails on an unsupported `original_scale` argument. Use the documented
-  native restoration route; do not claim the wrapper is ready for serving.
+- PyMC-Marketing supports native model restoration (`mmm.save(...)` /
+  `MMM.load(...)`). MMM additionally has an MLflow prediction wrapper, but
+  release `1.2.0–1.5.0`'s built-in point/posterior-prediction route fails on an
+  unsupported `original_scale` argument. Prefer native `MMM.load(...)`
+  restoration; do not claim the `pyfunc` wrapper is ready for serving.
   CLV tracking does not supply an equivalent CLV serving wrapper.
 - A `runs:/` URI addresses a run artifact; a `models:/` URI addresses a registered
   model. Logging or registering either does not deploy a service. Validate the
@@ -94,10 +90,10 @@ when `pymc-core` is installed.
 Enable autologging once per process, not repeatedly in a notebook loop.
 
 Keep tracking databases, posterior files and raw data out of source control.
-Artifacts and autologged dataset inputs can contain observed values, predictors
-and identifying coordinates; use authorized storage and access controls. Do not
-upload credentials or unapproved data. Diagnose full unthinned chains before
-making any explicitly labeled reduced-storage artifact.
+Artifacts and autologged dataset inputs can contain PII, observed values,
+predictors and identifying coordinates; use authorized storage and access
+controls, and do not upload PII, credentials or unapproved data. Diagnose full
+unthinned chains before making any explicitly labeled reduced-storage artifact.
 
 For model construction and predictions, use `pymc-modeling` (when `pymc-core`
 is installed); for convergence, PPCs and LOO interpretation, use

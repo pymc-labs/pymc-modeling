@@ -59,4 +59,7 @@ running code.
 
 ## References
 
+Read the reference only if you need detailed `CausalGraphicalModel` or `TBFPC`
+implementation examples:
+
 - [Causal DAGs, TBFPC discovery, and marketing endogeneity](references/causal-marketing.md)

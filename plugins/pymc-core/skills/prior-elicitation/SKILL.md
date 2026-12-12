@@ -43,26 +43,21 @@ quantity's meaning to a distribution, then check its observable implications.
    or model adequacy. Power sensitivity is local and also needs reliable
    importance weights; its heuristic labels are not scientific decisions.
 
-## Model construction
+## Model construction & quick syntax
 
-For new models, prefer `import pymc.dims as pmd` distributions, `pmd.Data`,
-`pmd.Deterministic` and named operations in `pmd.math` when the installed
-PyMC/PyTensor versions support the required workflow. Continue to use `pm.Model`
-and `pm.sample_prior_predictive`. Check the version-matched interfaces, including
-distribution `core_dims`.
-Dimension names govern broadcasting and contraction, not coordinate-value
-alignment: validate row identities and predictor order before creating data.
-Ordinary PyMC `dims` only label positional tensors.
-
-Use ordinary PyMC APIs for established models or concrete compatibility limits,
-and state the reason; do not blanket-convert specialized extension interfaces.
-At a boundary, explicitly order named axes with `.transpose(...).values` to
-obtain a positional symbolic tensor, or wrap a positional tensor with
-`pmd.as_xtensor(..., dims=(...))` after checking its axis order. Neither
-operation aligns coordinate labels. The references illustrate named prior
-predictions and shrinkage while retaining the ordinary pymc-extras R2D2 helper.
+- **PyMC 6+ named tensors:** Prefer `import pymc.dims as pmd` (`pmd.Data`,
+  `pmd.Deterministic`, `pmd.math`) inside `pm.Model(coords=...)`; use
+  `.transpose(...).values` / `pmd.as_xtensor(..., dims=...)` at positional
+  boundaries. Stay on ordinary `pm.Model` / `dims=` for PyMC 5.x or extension
+  limits. Validate row order yourself (dims do not align coordinate labels).
+- **Quantile matching & GP lengthscales:** Prefer `preliz.maxent` /
+  `preliz.quartile` over deprecated `pm.find_constrained_prior`. For GPs,
+  prefer Matérn-5/2 and suppress unresolved short lengthscales (`z ~ Exponential(-log(p_short) * sqrt(ell_lower))`, `ls = z**(-2)` for 1D Matérn PC, or a calibrated inverse-gamma).
 
 ## References
+
+Read only the 1–2 reference files directly needed for the task; do not
+exhaustively read sibling references:
 
 - [Elicitation, PreliZ, prior predictions and sensitivity](references/elicitation.md)
   — a complete prior-predictive example, unit conversions, expert workflow,

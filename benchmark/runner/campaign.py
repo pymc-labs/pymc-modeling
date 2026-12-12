@@ -1,4 +1,4 @@
-"""Protocol 5 (outcomes-v2) live three-arm benchmark campaign runner.
+"""Protocol 5 (outcomes-v3) live three-arm benchmark campaign runner.
 
 Enforces read-only inputs and skill snapshots inside bubblewrap, routes all
 provider requests through the one-use dispatch gate, collects declared
@@ -536,6 +536,9 @@ class OutcomesCampaign:
     def _transfer_output(
         work_output: Path, dest_output: Path, specs: tuple[outcomes.ArtifactSpec, ...]
     ) -> Path:
+        import io
+        import zipfile
+
         dest_output.mkdir(mode=0o700, exist_ok=True)
         payloads, meta, _ = outcomes.collect_artifacts(work_output, specs)
         for spec in specs:
@@ -543,7 +546,18 @@ class OutcomesCampaign:
             status = info.get("status")
             target = dest_output / spec.name
             if status == "present" and spec.name in payloads:
-                target.write_bytes(payloads[spec.name])
+                if spec.kind == "dir":
+                    target.mkdir(mode=0o700, exist_ok=True)
+                    with zipfile.ZipFile(io.BytesIO(payloads[spec.name]), "r") as zf:
+                        for member in zf.infolist():
+                            rel = Path(member.filename)
+                            if rel.is_absolute() or ".." in rel.parts:
+                                continue
+                            out_path = target / rel
+                            out_path.parent.mkdir(parents=True, exist_ok=True)
+                            out_path.write_bytes(zf.read(member))
+                else:
+                    target.write_bytes(payloads[spec.name])
             elif status == "oversize":
                 with target.open("xb") as f:
                     f.truncate(spec.max_bytes + 1)
@@ -772,7 +786,7 @@ class OutcomesCampaign:
                 self.sender.route.endpoint + " via exact-byte pinned HTTPS sender"
             ),
             "owner_authorization_reference": (
-                "Direct user authorization to run Protocol 5 outcomes-v2 campaign"
+                "Direct user authorization to run Protocol 5 outcomes-v3 campaign"
             ),
             "card_policy_reference": (
                 "cold native discovery, kernel read-only inputs/skills probe, and "
@@ -821,7 +835,7 @@ class OutcomesCampaign:
 
 async def _main() -> None:
     ap = argparse.ArgumentParser(
-        description="Run a hardened Protocol 5 (outcomes-v2) live benchmark campaign."
+        description="Run a hardened Protocol 5 (outcomes-v3) live benchmark campaign."
     )
     ap.add_argument(
         "asset", type=Path, help="new output directory for campaign evidence"

@@ -54,5 +54,8 @@ selecting constructors and method names.
 
 ## References
 
+Read only the 1 reference file directly needed for the task; do not exhaustively
+read sibling references:
+
 - [Discrete choice models (MNLogit, Nested, Mixed, MaxDiff, BLP)](references/discrete-choice.md)
 - [Product incrementality and cannibalization (MV-ITS)](references/product-incrementality.md)

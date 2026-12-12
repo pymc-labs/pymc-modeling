@@ -17,16 +17,20 @@ algorithm, state-space implementation, or model-building interface the task
 needs. Prefer its maintained algorithms to bespoke Kalman filters, Markov-chain
 log densities, or optimizer wrappers; keep ordinary models in core `pymc`.
 
-## Resolve compatibility first
+## Resolve compatibility & quick patterns
 
 Check installed versions and signatures before selecting an API—especially
 because downstream packages (such as `pymc-marketing`) may pin an earlier PyMC
 or `pymc-extras` minor release. Never override dependency pins or mutate a
 working environment merely to load this skill.
 
-Start with [feature selection, checked stack, and compatibility](references/pymc-extras.md).
+- **Exact discrete / Laplace marginalization:** `marginal_model = pmx.marginalize(model, [discrete_rv])` (or `laplace_approx={rv: Q}` for approximate Gaussian integration) lets continuous samplers like `nuts_sampler="nutpie"` sample the continuous posterior; recover marginalized latent states via `pmx.marginal.recover(...)` before interpreting them or making same-unit predictions.
 
 ## Choose the focused reference
+
+Read only the 1–2 reference files directly needed for the task; do not
+exhaustively read sibling references or `references/pymc-extras.md` unless you
+need compatibility bounds or routing help:
 
 | When working on | Reference |
 |---|---|

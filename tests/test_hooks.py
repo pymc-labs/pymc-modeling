@@ -28,12 +28,7 @@ CORE_CLI = (
     REPO_ROOT / "plugins" / "pymc-core" / "hooks" / "scripts" / "pymc_hook_cli.py"
 )
 MARKETING_CLI = (
-    REPO_ROOT
-    / "plugins"
-    / "pymc-marketing"
-    / "hooks"
-    / "scripts"
-    / "pymc_hook_cli.py"
+    REPO_ROOT / "plugins" / "pymc-marketing" / "hooks" / "scripts" / "pymc_hook_cli.py"
 )
 
 
@@ -355,9 +350,7 @@ class TestDualHarnessSubprocessContracts(unittest.TestCase):
                 state_dir=state_dir,
             )
             self.assertEqual(rc, 0)
-            self.assertEqual(
-                cc_out["hookSpecificOutput"]["permissionDecision"], "ask"
-            )
+            self.assertEqual(cc_out["hookSpecificOutput"]["permissionDecision"], "ask")
 
             rc, cc_safe = _run_hook(
                 CORE_CLI,
@@ -460,9 +453,7 @@ class TestDualHarnessSubprocessContracts(unittest.TestCase):
                 state_dir=state_dir,
             )
             self.assertEqual(rc, 0)
-            self.assertIn(
-                "PYMC003", cc_out["hookSpecificOutput"]["additionalContext"]
-            )
+            self.assertIn("PYMC003", cc_out["hookSpecificOutput"]["additionalContext"])
 
             # Antigravity returns {} in PostToolUse and emits injectSteps in PostInvocation
             rc, ag_post = _run_hook(
