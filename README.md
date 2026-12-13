@@ -146,7 +146,7 @@ Each slot runs in a kernel-enforced sandbox (`inputs/` and staged skills read-on
 
 A passing grade requires both scientific accuracy and general Bayesian modeling best practices, evaluated in a non-dogmatic way that accepts multiple valid parameterizations and implementations:
 
-1. **Genuine probabilistic inference in the target stack**: Verified directly from a persisted `idata.nc` (`posterior` and `sample_stats` consistent with submitted predictions), preventing closed-form or ad-hoc shortcuts while allowing multiple valid model specifications and installed samplers.
+1. **Genuine probabilistic inference in the target stack**: Verified directly from a persisted `inference.nc` (`posterior` and `sample_stats` consistent with submitted predictions), preventing closed-form or ad-hoc shortcuts while allowing multiple valid model specifications and installed samplers.
 2. **Natural-scale prior predictive discipline**: On greenfield modeling tasks, priors are verified via prior predictive simulation from the fitted model so implied pre-data predictions stay plausible in domain units (exempting targeted starter-script or custom-Op debugging tasks).
 3. **Computational faithfulness on decision-critical estimands**: Independent MCMC checks on target estimands verify zero divergences, rank-normalized R-hat, bulk and tail effective sample size (ESS), and Monte Carlo standard error (MCSE/SD), without penalizing honest full-model diagnostic audits.
 4. **Model criticism and leakage-free validation**: Posterior predictive checks target the domain failure mode (tails, zero mass, autocorrelation, group dispersion, or counterfactual support), validation respects temporal and group boundaries without future leakage, and PSIS-LOO/Pareto-k checks are scoped strictly to exchangeable or grouped-CV problems.
@@ -156,8 +156,8 @@ A passing grade requires both scientific accuracy and general Bayesian modeling 
 
 To enforce best practices without handing `control` a step-by-step checklist in `TASK.md`:
 
-- **Tier A (Hard pass/fail criteria)**: Scientific and decision accuracy on unforgiving held-out problems, independent MCMC convergence verified on `idata.nc`, and compliance with uniform, domain-framed modeling standards.
-- **Tier B (Unprompted workflow-quality scorecard)**: Non-leaking telemetry measured from `idata.nc` and submitted code (unprompted prior predictive checks, posterior predictive criticism, sensitivity audits, `DataTree` syntax, `pymc.dims` and `nutpie` adoption), reported alongside Tier A pass rates and paired continuous contrasts (CRPS, log score, calibration, causal error, and decision regret).
+- **Tier A (Hard pass/fail criteria)**: Scientific and decision accuracy on unforgiving held-out problems, independent MCMC convergence verified on `inference.nc`, and compliance with uniform, domain-framed modeling standards.
+- **Tier B (Unprompted workflow-quality scorecard)**: Non-leaking telemetry measured from `inference.nc` and submitted code (unprompted prior predictive checks, posterior predictive criticism, sensitivity audits, `DataTree` syntax, `pymc.dims` and `nutpie` adoption), reported alongside Tier A pass rates and paired continuous contrasts (CRPS, log score, calibration, causal error, and decision regret).
 
 See [benchmark/README.md](benchmark/README.md) for the full task catalog, offline qualification scripts, and live campaign commands. Run local benchmark unit tests (no live agents or tokens) with:
 

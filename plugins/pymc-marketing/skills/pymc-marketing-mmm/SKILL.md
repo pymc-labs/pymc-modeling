@@ -42,19 +42,19 @@ examples to another release.
 4. **Check prior predictive plausibility.** Run `mmm.sample_prior_predictive(...)`
    inside the reproducible pipeline script before fitting; inspect implied
    baseline vs media share, response scales, and channel ROAS distributions, and
-   persist `prior_predictive` in the saved `idata.nc` DataTree.
+   persist `prior_predictive` in the saved `inference.nc` DataTree.
 5. **Fit, control artifact size, and diagnose thoroughly.** Run genuine PyMC MCMC
    (never ad-hoc quadrature or hand-rolled SciPy substitutes) starting reportable
    fits at `draws=1000, tune=1000, chains=4` with `nuts_sampler="nutpie"` (when
    installed and compatible) and `save_warmup=False`, increasing draws only if
-   ESS/MCSE requires it so multidimensional `MMM` `idata.nc` artifacts stay fast
+   ESS/MCSE requires it so multidimensional `MMM` `inference.nc` artifacts stay fast
    and compact instead of bloating to `60+ MiB`. Pass an explicit `random_seed`,
    save raw inference data before postprocessing, run
    `mmm.sample_posterior_predictive(...)` inside the pipeline script so
    `prior_predictive`, `posterior_predictive`, and `sample_stats` are persisted
-   in `idata.nc` (not only in throwaway commands), and audit divergences, rank
+   in `inference.nc` (not only in throwaway commands), and audit divergences, rank
    R-hat, bulk/tail ESS, MCSE, and posterior predictive fit (via
-   `mmm.idata["sample_stats"]` / `mmm.idata["posterior"]`).
+   `mmm.idata["sample_stats"]` / `mmm.idata["posterior"]`, where `mmm.idata` is an `xarray.DataTree`).
 6. **Calibrate with experiments when available.** Incorporate geo/conversion
    lift tests via `add_lift_test_measurements` to anchor observational
    attribution against experimental incrementality, and compare pre- vs

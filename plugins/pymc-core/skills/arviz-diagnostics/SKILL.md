@@ -18,29 +18,29 @@ APIs.
 ## Quick ArviZ 1.x DataTree checks
 
 ```python
-divergences = idata["sample_stats"]["diverging"].sum("draw")
-summary = az.summary(idata, var_names=[...], ci_prob=0.89, ci_kind="eti")
+divergences = dt["sample_stats"]["diverging"].sum("draw")
+summary = az.summary(dt, var_names=[...], ci_prob=0.89, ci_kind="eti")
 # Compute pointwise log-likelihood before LOO (ArviZ 1.x removes WAIC):
-pm.compute_log_likelihood(idata, model=model)
-loo = az.loo(idata)  # inspect Pareto k before comparing ELPD
+pm.compute_log_likelihood(dt, model=model)
+loo = az.loo(dt)  # inspect Pareto k before comparing ELPD
 ```
 
-(On legacy ArviZ `0.x` `InferenceData`, e.g., CausalPy `0.9.x`, use attribute
-access `idata.sample_stats` / `idata.posterior`.)
+(On legacy ArviZ `0.x` `InferenceData`, e.g., CausalPy `0.9.x`, groups are
+accessed via attributes such as `.sample_stats` / `.posterior`.)
 
 ## Workflow
 
 1. **Identify the target and output.** Establish the model, observations,
    algorithm, independent chains, warmup and retained draws. A `posterior` group
    does not prove that draws came from MCMC; an observation-free model samples a
-   prior target. For reportable `idata.nc` archives, verify draws come from
+   prior target. For reportable `inference.nc` archives, verify draws come from
    genuine MCMC (4+ chains with `sample_stats`), not synthetic DataTrees from
    ad-hoc quadrature or hand-rolled SciPy samplers. Preserve chains and draw order, and save inference before costly
    postprocessing. Establish whether this is exploratory output or intended to
    support reportable inference: a rough fit may guide debugging without being
    accepted as an accurate posterior.
-2. **Check exploration and precision.** Access `idata["posterior"]` and
-   `idata["sample_stats"]`. Count HMC divergences by chain; inspect rank-normalized
+2. **Check exploration and precision.** Access `dt["posterior"]` and
+   `dt["sample_stats"]`. Count HMC divergences by chain; inspect rank-normalized
    split R-hat, bulk/tail ESS and MCSE for the actual estimands, including relevant
    latent coordinates. R-hat below 1.01 and ESS above 400 are screening heuristics,
    not guarantees; choose precision requirements in scientific units.
@@ -54,7 +54,7 @@ access `idata.sample_stats` / `idata.posterior`.)
    `target_accept`, thinning or dropping bad chains cannot certify a repair.
 5. **Criticize predictions separately.** Generate replicated observations inside
    the reproducible pipeline script and persist `prior_predictive` and
-   `posterior_predictive` groups into the saved `idata.nc` DataTree (e.g., via
+   `posterior_predictive` groups into the saved `inference.nc` DataTree (e.g., via
    `pm.sample_posterior_predictive(..., extend_inferencedata=True)` or group
    assignment) rather than leaving checks in throwaway interactive commands.
    Inspect task-relevant discrepancies, conditional calibration and uncertainty.

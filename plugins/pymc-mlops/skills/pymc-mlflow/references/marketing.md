@@ -50,25 +50,26 @@ with mlflow.start_run(experiment_id=experiment_id) as run:
         slope = pm.Normal("slope", 0, 1)
         pm.Normal("y", intercept + slope * predictor, 0.3,
                   observed=y, dims="observation")
-        idata = pm.sample(draws=100, tune=100, chains=2, cores=1,
-                          nuts_sampler="pymc", random_seed=20261004,
-                          progressbar=False)
-        idata.to_netcdf(root / "idata_raw.nc", engine="h5netcdf")
+        dt = pm.sample(draws=100, tune=100, chains=2, cores=1,
+                       nuts_sampler="pymc", random_seed=20261004,
+                       progressbar=False)
+        dt.to_netcdf(root / "inference_raw.nc", engine="h5netcdf")
         prior = pm.sample_prior_predictive(draws=30, random_seed=11)
-        idata["prior"] = prior["prior"]
-        idata["prior_predictive"] = prior["prior_predictive"]
+        dt["prior"] = prior["prior"]
+        dt["prior_predictive"] = prior["prior_predictive"]
         pp = pm.sample_posterior_predictive(
-            idata, random_seed=12, progressbar=False,
+            dt, random_seed=12, progressbar=False,
         )
-        idata["posterior_predictive"] = pp["posterior_predictive"]
-        pm.compute_log_likelihood(idata, model=model, progressbar=False)
-    # Generic autolog does NOT create idata.nc. Save the enriched groups explicitly.
+        dt["posterior_predictive"] = pp["posterior_predictive"]
+        pm.compute_log_likelihood(dt, model=model, progressbar=False)
+    # Generic autolog does NOT create MLflow's upstream root artifact idata.nc.
+    # Save the enriched groups explicitly via log_inference_data.
     required_groups = {
         "posterior", "sample_stats", "constant_data", "observed_data",
         "prior", "prior_predictive", "posterior_predictive", "log_likelihood",
     }
-    assert required_groups <= set(idata.children)
-    pmm_mlflow.log_inference_data(idata)
+    assert required_groups <= set(dt.children)
+    pmm_mlflow.log_inference_data(dt)
     run_id = run.info.run_id
 
 record = client.get_run(run_id)
@@ -84,21 +85,21 @@ assert record.data.params["chains"] == "2"
 assert record.data.params["likelihood"] == "Normal"
 download_dir = root / "downloaded"
 download_dir.mkdir()
-idata_path = mlflow.artifacts.download_artifacts(
+dt_path = mlflow.artifacts.download_artifacts(
     run_id=run_id, artifact_path="idata.nc", dst_path=str(download_dir)
 )
-restored = xr.open_datatree(idata_path, engine="h5netcdf")
+restored = xr.open_datatree(dt_path, engine="h5netcdf")
 xr.testing.assert_equal(
-    idata["posterior"].to_dataset(), restored["posterior"].to_dataset()
+    dt["posterior"].to_dataset(), restored["posterior"].to_dataset()
 )
 assert required_groups <= set(restored.children)
 restored.close()
-print("downloaded:", idata_path)
+print("downloaded:", dt_path)
 ```
 
-[Released integration source](https://github.com/pymc-labs/pymc-marketing/blob/1.5.0/pymc_marketing/mlflow.py) is the authority for logged names. `pm.sample` logging includes versions, model-derived parameters, input metadata, `total_divergences`, available sampling/time-per-draw metrics and the **`summary.html`** artifact. It stamps `idata.attrs["mlflow_run_id"]`. Autolog owns parameters such as `likelihood`, `draws`, `chains`, `posterior_samples` and sampler information: do not pre-log conflicting values. Use separate runs for different fits.
+[Released integration source](https://github.com/pymc-labs/pymc-marketing/blob/1.5.0/pymc_marketing/mlflow.py) is the authority for logged names. `pm.sample` logging includes versions, model-derived parameters, input metadata, `total_divergences`, available sampling/time-per-draw metrics and the **`summary.html`** artifact. It stamps `dt.attrs["mlflow_run_id"]` on the returned `DataTree`. Autolog owns parameters such as `likelihood`, `draws`, `chains`, `posterior_samples` and sampler information: do not pre-log conflicting values. Use separate runs for different fits.
 
-Generic autolog neither saves `idata.nc` by default nor logs scalar ESS/R-hat metrics (`1.5.0+` adds optional `idata_format="netcdf" | "zarr"` with `pymc-marketing[zarr]`; when using `zarr`, note macOS/Windows case-insensitive filesystem caveats, Zarr 3 string coordinate encoding, and `mlflow>=3.18.0` for proxied artifact servers). Its summary artifact is not a scalar metric series. For additional scalar diagnostics, compute real ArviZ summaries and explicitly log finite values for selected estimands; do not invent unavailable diagnostics or interpret a short fit as converged. Follow the `arviz-diagnostics` skill for ESS, rank R-hat, MCSE and predictive assessment.
+Generic autolog neither saves its upstream MLflow root artifact `idata.nc` by default (distinct from any user-chosen local file like `inference.nc`) nor logs scalar ESS/R-hat metrics (`1.5.0+` adds optional `idata_format="netcdf" | "zarr"` with `pymc-marketing[zarr]`; when using `zarr`, note macOS/Windows case-insensitive filesystem caveats, Zarr 3 string coordinate encoding, and `mlflow>=3.18.0` for proxied artifact servers). Its summary artifact is not a scalar metric series. For additional scalar diagnostics, compute real ArviZ summaries and explicitly log finite values for selected estimands; do not invent unavailable diagnostics or interpret a short fit as converged. Follow the `arviz-diagnostics` skill for ESS, rank R-hat, MCSE and predictive assessment.
 
 ## Instrumentation lifecycle and file safety
 
@@ -147,7 +148,7 @@ model = BetaGeoModel()
 pmm_mlflow.autolog(log_mmm=False, log_clv=True, log_bass=False,
                    log_metadata_info=False)
 with mlflow.start_run(experiment_id=experiment_id) as run:
-    idata = model.fit(
+    dt = model.fit(
         data=data, method="mcmc", random_seed=42, progressbar=False,
         draws=100, tune=100, chains=2, cores=1, nuts_sampler="pymc",
     )

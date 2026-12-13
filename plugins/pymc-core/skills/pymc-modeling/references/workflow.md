@@ -125,29 +125,29 @@ if not np.isfinite(list(initial_logps.values())).all():
     raise ValueError("Inspect nonfinite initial factors before sampling.")
 
 with model:
-    idata = pm.sample(
+    dt = pm.sample(
         nuts_sampler="pymc", chains=4, cores=1, tune=1000, draws=1000,
         random_seed=SEED,
     )
-idata.to_netcdf("regression_posterior.nc")  # Raw result before postprocessing.
+dt.to_netcdf("regression_posterior.nc")  # Raw result before postprocessing.
 
-print("Retained chains:", idata["posterior"].sizes["chain"])
+print("Retained chains:", dt["posterior"].sizes["chain"])
 print("Divergences by chain:")
-print(idata["sample_stats"]["diverging"].sum("draw"))
+print(dt["sample_stats"]["diverging"].sum("draw"))
 summary = az.summary(
-    idata, var_names=["alpha", "beta"], ci_prob=0.89, ci_kind="eti",
+    dt, var_names=["alpha", "beta"], ci_prob=0.89, ci_kind="eti",
     round_to="none",
 )
 print("Posterior means, SDs, 89% ETIs, R-hat, ESS and MCSE:")
 print(summary)
 
-pm.compute_log_likelihood(idata, model=model)
-idata.update(pm.sample_posterior_predictive(
-    idata, model=model, var_names=["response"], random_seed=SEED,
+pm.compute_log_likelihood(dt, model=model)
+dt.update(pm.sample_posterior_predictive(
+    dt, model=model, var_names=["response"], random_seed=SEED,
 ))
-idata.to_netcdf("regression_enriched.nc")
+dt.to_netcdf("regression_enriched.nc")
 ppc_plot = az.plot_ppc_dist(
-    idata, var_names=["response"], kind="ecdf", backend="matplotlib",
+    dt, var_names=["response"], kind="ecdf", backend="matplotlib",
 )
 ppc_plot.savefig("regression_ppc.png")
 
@@ -156,7 +156,7 @@ new_ids = ["p0", "p1", "p2"]
 try:
     pm.set_data({"x": new_x}, model=model, coords={"obs_id": new_ids})
     predictions = pm.sample_posterior_predictive(
-        idata, model=model, predictions=True, var_names=["mu", "response"],
+        dt, model=model, predictions=True, var_names=["mu", "response"],
         freeze_vars=["alpha", "beta"], random_seed=SEED,
     )
     predictions.to_netcdf("regression_predictions.nc")

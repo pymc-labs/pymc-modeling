@@ -44,9 +44,9 @@ with pm.Model() as model:
     sigma = pm.HalfNormal("sigma", sigma=noise_prior_scale)
     pm.Normal("response", mu=mu, sigma=sigma, observed=y)
     step = [PGBART(vars=[mu]), pm.NUTS(vars=[sigma])]
-    idata = pm.sample(step=step, nuts_sampler="pymc", tune=tune,
-                      draws=draws, chains=chains, random_seed=42)
-idata.to_netcdf("posterior.nc")
+    dt = pm.sample(step=step, nuts_sampler="pymc", tune=tune,
+                   draws=draws, chains=chains, random_seed=42)
+dt.to_netcdf("posterior.nc")
 ```
 
 This is an interface example, not a claim that a chosen release supplies independent

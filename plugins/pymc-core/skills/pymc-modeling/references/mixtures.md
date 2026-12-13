@@ -95,10 +95,10 @@ with pm.Model() as original:
               sigma=0.5, observed=[-0.8, 0.9, 1.2])
 
 marginal_model = pmx.marginalize(original, ["comp"])
-idata = pm.sample(model=marginal_model, nuts_sampler="pymc",
-                  tune=500, draws=500, chains=2, cores=1, random_seed=42)
-idata.to_netcdf("mixture-posterior.nc")
-allocations = recover(idata, model=marginal_model, var_names=["comp"],
+dt = pm.sample(model=marginal_model, nuts_sampler="pymc",
+               tune=500, draws=500, chains=2, cores=1, random_seed=42)
+dt.to_netcdf("mixture-posterior.nc")
+allocations = recover(dt, model=marginal_model, var_names=["comp"],
                       extend_inferencedata=False, random_seed=43)
 conditional_model = conditional(marginal_model, ["comp"])
 log_conditional = conditional_model.compile_logp(
@@ -174,16 +174,16 @@ np.testing.assert_allclose(
     ),
     expected_cond.sum(),
 )
-normal_idata = pm.sample(model=normal_marginal, tune=500, draws=500,
-                         chains=2, cores=1, random_seed=44)
-joint_idata = recover(normal_idata, model=normal_marginal,
-                      var_names=["x"], random_seed=45)
+normal_dt = pm.sample(model=normal_marginal, tune=500, draws=500,
+                      chains=2, cores=1, random_seed=44)
+joint_dt = recover(normal_dt, model=normal_marginal,
+                   var_names=["x"], random_seed=45)
 # Replicate responses for the SAME fitted latent units, using recovered x.
 replicated = pm.sample_posterior_predictive(
-    joint_idata, model=normal_model, var_names=["y"],
+    joint_dt, model=normal_model, var_names=["y"],
     sample_vars=["y"], freeze_vars=["mu", "x"], random_seed=46,
 )
-joint_idata.to_netcdf("normal-joint-posterior.nc")
+joint_dt.to_netcdf("normal-joint-posterior.nc")
 ```
 
 Here each observation has its own latent `x_i`; sharing the hyperparameter `mu`
@@ -223,8 +223,8 @@ field_marginal = pmx.marginalize(
                       "optimizer_kwargs": {"tol": 1e-8}},
 )
 logp_at_zero = field_marginal.compile_logp()({"theta": 0.0})
-field_idata = pm.sample(model=field_marginal, tune=500, draws=500,
-                        chains=2, cores=1, random_seed=47)
+field_dt = pm.sample(model=field_marginal, tune=500, draws=500,
+                     chains=2, cores=1, random_seed=47)
 ```
 
 This removes `field` from the sampled variables but approximates the target for
@@ -254,7 +254,7 @@ Version note: 0.15.1 lacks this recovery handler.
 from pymc_extras.marginal import conditional, recover
 
 field_draws = recover(
-    field_idata, model=field_marginal, var_names=["field"],
+    field_dt, model=field_marginal, var_names=["field"],
     extend_inferencedata=False, random_seed=48,
 )
 assert field_draws["field"].shape == (2, 500, 2)
@@ -266,7 +266,7 @@ assert np.isfinite(field_logp({"theta": 0.0, "field": np.zeros(2)}))
 
 ### Likelihood and prediction after elimination
 
-- Call `pm.compute_log_likelihood(idata, model=marginal_model)` explicitly when
+- Call `pm.compute_log_likelihood(dt, model=marginal_model)` explicitly when
   using its likelihood. Confirm the returned factors represent the intended
   prediction/validation units, not just the old observed-variable names.
 - Exact independent allocation/Normal elimination can give observationwise

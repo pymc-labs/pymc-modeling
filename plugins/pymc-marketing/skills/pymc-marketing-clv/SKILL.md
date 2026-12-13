@@ -53,7 +53,7 @@ mutate the consuming environment without user confirmation.
 5. **Validate on holdout and persist predictive checks.** Run prior predictive
    and posterior predictive checks inside the reproducible pipeline script and
    persist `prior_predictive` and `posterior_predictive` groups into the saved
-   `idata.nc` DataTree (not only in throwaway commands); compare posterior
+   `inference.nc` DataTree (not only in throwaway commands); compare posterior
    predictive holdout purchases and cohort retention curves against observed
    holdout totals and frequency buckets.
 6. **Report CLV honestly.** State discount rate, prediction horizon, cohort

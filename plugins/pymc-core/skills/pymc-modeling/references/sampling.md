@@ -57,9 +57,9 @@ options or every native initialization form.
 
 ```python
 with model:
-    idata = pm.sample(nuts_sampler="nutpie", tune=tune, draws=draws,
-                      chains=chains, random_seed=42)
-idata.to_netcdf("posterior.nc")
+    dt = pm.sample(nuts_sampler="nutpie", tune=tune, draws=draws,
+                   chains=chains, random_seed=42)
+dt.to_netcdf("posterior.nc")
 ```
 
 NumPyro/BlackJAX require compatible JAX graph lowerings. Set x64/device policy before

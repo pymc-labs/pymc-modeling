@@ -35,10 +35,10 @@ Override defaults with `bmb.Prior`:
 
 ## Predictions (`model.predict`) vs Interpretation (`bmb.interpret`)
 
-- `model.predict(idata, data=new_df, kind="response_params")`: adds posterior draws of the conditional mean/distribution parameters (`mu`, `p`, etc.)—represents **epistemic uncertainty in the mean**.
-- `model.predict(idata, data=new_df, kind="response")`: draws replicated new observations (`posterior_predictive`)—includes **aleatoric observation noise**. Never confuse the two when reporting prediction intervals!
-- `bmb.interpret.comparisons(model, idata, contrast=..., conditional=...)`: computes average or conditional contrasts on the response scale with credible intervals.
-- `bmb.interpret.slopes(model, idata, wrt=..., conditional=...)`: computes marginal slopes/elasticities with full posterior uncertainty.
+- `model.predict(dt, data=new_df, kind="response_params")`: adds posterior draws of the conditional mean/distribution parameters (`mu`, `p`, etc.)—represents **epistemic uncertainty in the mean**.
+- `model.predict(dt, data=new_df, kind="response")`: draws replicated new observations (`posterior_predictive`)—includes **aleatoric observation noise**. Never confuse the two when reporting prediction intervals!
+- `bmb.interpret.comparisons(model, dt, contrast=..., conditional=...)`: computes average or conditional contrasts on the response scale with credible intervals.
+- `bmb.interpret.slopes(model, dt, wrt=..., conditional=...)`: computes marginal slopes/elasticities with full posterior uncertainty.
 
 ## When to Graduate from Bambi to Raw PyMC
 

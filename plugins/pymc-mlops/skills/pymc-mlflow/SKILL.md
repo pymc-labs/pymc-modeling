@@ -44,12 +44,13 @@ PyMC-Marketing.
    mark failed runs. Log configuration before expensive work. MLflow parameters
    cannot change within a run; do not overwrite integration-owned parameters
    such as `likelihood`, `draws` or `chains` with different values.
-3. **Persist actual self-auditing inference.** Save a local raw DataTree from
-   genuine MCMC (4+ chains with `sample_stats`, never ad-hoc quadrature or
-   hand-rolled SciPy substitutes) before diagnostics or enrichment. Generic
-   `pymc_marketing.mlflow.autolog()` does not save `idata.nc`: explicitly
-   serialize/upload it or call `log_inference_data`. For domain-model
-   autologging (`log_mmm`/`log_clv`/`log_bass`) and `log_inference_data` in `1.5.0+`,
+3. **Persist actual self-auditing inference.** Save a local raw DataTree (e.g.,
+   `inference.nc`) from genuine MCMC (4+ chains with `sample_stats`, never
+   ad-hoc quadrature or hand-rolled SciPy substitutes) before diagnostics or
+   enrichment. Generic `pymc_marketing.mlflow.autolog()` does not save its
+   upstream MLflow root artifact `idata.nc`: explicitly serialize/upload your
+   local file or call `log_inference_data`. For domain-model autologging
+   (`log_mmm`/`log_clv`/`log_bass`) and `log_inference_data` in `1.5.0+`,
    `idata_format="netcdf" | "zarr"` defaults to `"netcdf"` and selects the persisted
    format (`"zarr"` requires `pymc-marketing[zarr]`, with caveats on case-insensitive
    filesystems, Zarr 3 string coordinates, and `mlflow>=3.18.0` for proxied artifact servers).

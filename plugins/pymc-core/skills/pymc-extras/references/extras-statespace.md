@@ -152,14 +152,14 @@ assert prior_paths["prior_observed"].sizes["time"] == n
 assert np.isfinite(prior_paths["prior_observed"].values).all()
 
 with model:
-    idata = pm.sample(
+    dt = pm.sample(
         draws=100, tune=100, chains=2, cores=1,
         target_accept=0.9, random_seed=2029, progressbar=False
     )
 
 # Retrospective state uncertainty conditional on the training observations.
 conditional = ss.sample_conditional_posterior(
-    idata, random_seed=2030, progressbar=False
+    dt, random_seed=2030, progressbar=False
 )
 smoothed = conditional["smoothed_posterior"]
 assert smoothed.sizes["time"] == n
@@ -168,14 +168,14 @@ assert np.isfinite(smoothed.values).all()
 
 # Replications from the initial-state law, not continuations from the endpoint.
 replications = ss.sample_unconditional_posterior(
-    idata, use_data_time_dim=True, random_seed=2031, progressbar=False
+    dt, use_data_time_dim=True, random_seed=2031, progressbar=False
 )
 assert replications["posterior_observed"].sizes["time"] == n
 assert np.isfinite(replications["posterior_observed"].values).all()
 
 # Forecast from the final training filtered distribution, with new innovations.
 future = ss.forecast(
-    idata, start=train.index[-1], periods=horizon,
+    dt, start=train.index[-1], periods=horizon,
     filter_output="filtered", random_seed=2032, progressbar=False
 )
 future_y = future["forecast_observed"]
@@ -194,7 +194,7 @@ forecast_eti = future_y.quantile([0.055, 0.945], dim=("chain", "draw"))
 `future`, `conditional`, `prior_paths` and `replications` are the returned
 predictive **child** DataTrees in 0.16.0. Access their variables directly, as
 above, not `future["posterior_predictive"]["forecast_observed"]`. The fit itself
-is a root DataTree: parameters are in `idata["posterior"]`.
+is a root DataTree: parameters are in `dt["posterior"]`.
 Unconditional `steps=k` produces `k+1` time positions including the initial
 state; `use_data_time_dim=True` matches the training span. Forecast
 `periods=horizon` instead produces exactly `horizon` future positions and
@@ -271,7 +271,7 @@ Sources: [official structural component documentation](https://www.pymc.io/proje
 - `sample_conditional_prior(prior)` uses prior parameter draws but conditions
   states on observed training outcomes. It is not an outcome-free prior
   predictive check. Use `sample_unconditional_prior(prior)` for that purpose.
-- `sample_conditional_posterior(idata)` returns `filtered_posterior`,
+- `sample_conditional_posterior(dt)` returns `filtered_posterior`,
   `predicted_posterior`, `smoothed_posterior` and corresponding `_observed`
   variables. Observed outputs are noisy replications conditional on the state
   information, not recovered missing measurements known with certainty.
@@ -280,7 +280,7 @@ Sources: [official structural component documentation](https://www.pymc.io/proje
   have correct per-time marginal distributions but not joint path dependence.
   Filtered/predicted state draws are likewise per-time marginals, not joint paths.
   Do not use marginal draws to assess path sums or simultaneous excursions.
-- `sample_unconditional_posterior(idata)` uses fitted parameters but restarts at
+- `sample_unconditional_posterior(dt)` uses fitted parameters but restarts at
   the initial-state law. It checks model replications, not endpoint-conditioned
   future predictions. `forecast` propagates a chosen origin distribution with
   fresh process and observation innovations, retaining parameter uncertainty.
@@ -342,7 +342,7 @@ required input. With multiple containers, pass a dictionary keyed by
 `ss.data_names`; using that dictionary also makes single-container intent clear:
 `scenario={"exogenous_data": future_drivers}`. Construct `future_drivers` with
 exact forecast dates, training column labels/order and H rows, then pass it to
-`ss.forecast(idata, start=origin, periods=H, filter_output="filtered", scenario=scenario)`.
+`ss.forecast(dt, start=origin, periods=H, filter_output="filtered", scenario=scenario)`.
 Assert dates and column order before the call.
 Forecast preparation can replace the supplied scenario index with the generated forecast index, including in 0.16.0.
 This does not prove that the original dates matched.
@@ -388,7 +388,7 @@ Keep sampler/backend compatibility distinct from these graph compilation options
 
 `ss.make_filter_outputs(names="filtered_states")` inside the built model context
 returns symbolic conditional moments to derive a deterministic quantity;
-`ss.sample_filter_outputs(idata, filter_output_names=["filtered_states",
+`ss.sample_filter_outputs(dt, filter_output_names=["filtered_states",
 "filtered_covariances"])` evaluates moments across saved parameter draws and
 returns a **root** DataTree with a `posterior_predictive` child. This differs from
 the direct predictive child returned by the trajectory and forecast methods.

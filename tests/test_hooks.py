@@ -227,6 +227,23 @@ x = idata.posterior
         ids = {f.rule_id for f in findings}
         self.assertEqual(ids, {"PYMC001", "PYMC002", "PYMC003", "PYMC004", "ARVIZ001"})
 
+    def test_ast_flags_datatree_attribute_access_variants(self) -> None:
+        bad_attr_code = """
+import pymc as pm
+a = dt.posterior
+b = prior_dt.prior_predictive
+c = dt.log_likelihood
+d = idata.posterior
+e = mmm.idata.posterior
+"""
+        findings = analyze_python_source(bad_attr_code, env_versions={"arviz": "1.3.0"})
+        self.assertEqual([f.rule_id for f in findings], ["ARVIZ001"] * 5)
+        self.assertIn('mmm.idata["posterior"]', findings[-1].message)
+        self.assertEqual(
+            analyze_python_source(bad_attr_code, env_versions={"arviz": "0.23.4"}),
+            [],
+        )
+
     def test_ast_flags_pymc_deprecations_and_65_removals(self) -> None:
         clean_65 = """
 import pymc as pm
@@ -263,7 +280,9 @@ with pm.Model():
         self.assertEqual([f.rule_id for f in findings_64], ["PYMC005"])
 
         # Pre-6.0 PyMC stays silent for both rules.
-        self.assertEqual(analyze_python_source(code, env_versions={"pymc": "5.16.0"}), [])
+        self.assertEqual(
+            analyze_python_source(code, env_versions={"pymc": "5.16.0"}), []
+        )
 
     def test_ast_flags_marketing_pitfalls(self) -> None:
         code = """
@@ -294,7 +313,10 @@ preds = pyfunc_model.predict(df, original_scale=True)
         self.assertEqual({f.rule_id for f in findings_16}, {"PMM002"})
 
         # PMM002 stays silent when DataTree persistence (to_zarr or to_netcdf) is present.
-        for persist_call in ("idata.to_zarr('idata.zarr')", "idata.to_netcdf('idata.nc')"):
+        for persist_call in (
+            "dt.to_zarr('inference.zarr')",
+            "dt.to_netcdf('inference.nc')",
+        ):
             persisted_code = f"""
 import pymc_marketing.mlflow as pmm_mlflow
 pmm_mlflow.autolog()
@@ -316,8 +338,8 @@ import numpy as np
 
 with pm.Model(coords={"obs": np.arange(5)}) as model:
     x = pm.Normal("x", 0, 1, dims="obs")
-    idata = pm.sample(draws=100, tune=100, chains=2, random_seed=42)
-post = idata["posterior"]
+    dt = pm.sample(draws=100, tune=100, chains=2, random_seed=42)
+post = dt["posterior"]
 """
         self.assertEqual(
             analyze_python_source(clean_code, env_versions={"arviz": "1.3.0"}),

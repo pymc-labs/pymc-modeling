@@ -28,8 +28,8 @@ quantity's meaning to a distribution, then check its observable implications.
    noninformative. Prefer PreliZ over deprecated `pm.find_constrained_prior`.
 4. **Simulate prior predictions.** Run `pm.sample_prior_predictive(draws=..., random_seed=...)`
    inside the reproducible pipeline script; access the resulting DataTree with
-   `prior["prior_predictive"]` and persist it into the saved `idata.nc` DataTree
-   (`idata["prior_predictive"] = prior["prior_predictive"]`) rather than leaving
+   `prior["prior_predictive"]` and persist it into the saved `inference.nc` DataTree
+   (`dt["prior_predictive"] = prior["prior_predictive"]`) rather than leaving
    prior checks only in throwaway interactive commands. Check support,
    conditional scales, dataset extremes and scientific contrasts against stated
    plausibility judgments, beyond observed-range coverage. Revisit assumptions

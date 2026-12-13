@@ -261,23 +261,45 @@ def analyze_python_source(
                         )
 
         elif isinstance(node, ast.Attribute) and arviz_v1:
-            if (
-                isinstance(node.value, ast.Name)
-                and node.value.id in ("idata", "trace", "posterior_idata")
-                and node.attr
-                in ("posterior", "sample_stats", "prior", "prior_predictive", "posterior_predictive")
+            if node.attr in (
+                "posterior",
+                "sample_stats",
+                "prior",
+                "prior_predictive",
+                "posterior_predictive",
+                "log_likelihood",
             ):
-                findings.append(
-                    Finding(
-                        rule_id="ARVIZ001",
-                        severity="info",
-                        line=node.lineno,
-                        message=(
-                            f'On ArviZ 1.x DataTree, prefer mapping access `{node.value.id}["{node.attr}"]` '
-                            f"over attribute access `{node.value.id}.{node.attr}`."
-                        ),
+                owner_expr: str | None = None
+                if isinstance(node.value, ast.Name) and node.value.id in (
+                    "dt",
+                    "idata",
+                    "trace",
+                    "prior_dt",
+                    "posterior_dt",
+                    "inference_dt",
+                    "posterior_idata",
+                ):
+                    owner_expr = node.value.id
+                elif (
+                    isinstance(node.value, ast.Attribute) and node.value.attr == "idata"
+                ):
+                    owner_expr = (
+                        f"{node.value.value.id}.idata"
+                        if isinstance(node.value.value, ast.Name)
+                        else "model.idata"
                     )
-                )
+                if owner_expr is not None:
+                    findings.append(
+                        Finding(
+                            rule_id="ARVIZ001",
+                            severity="info",
+                            line=node.lineno,
+                            message=(
+                                f'On ArviZ 1.x DataTree, prefer mapping access `{owner_expr}["{node.attr}"]` '
+                                f"over attribute access `{owner_expr}.{node.attr}`."
+                            ),
+                        )
+                    )
 
         elif isinstance(node, ast.With):
             _check_model_coords_dims(node, pymc_aliases, findings)
@@ -290,7 +312,7 @@ def analyze_python_source(
                 line=autolog_line,
                 message=(
                     "Generic `pymc_marketing.mlflow.autolog()` does not persist inference data; "
-                    "explicitly call `idata.to_netcdf(...)`, `idata.to_zarr(...)`, or `log_inference_data(...)`."
+                    "explicitly call `dt.to_netcdf(...)`, `dt.to_zarr(...)`, or `log_inference_data(...)`."
                 ),
             )
         )

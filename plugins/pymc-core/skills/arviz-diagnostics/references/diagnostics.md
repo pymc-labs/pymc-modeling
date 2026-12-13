@@ -50,20 +50,20 @@ with pm.Model(coords=coords) as model:
     print("Initial log-density factors:", factors)
     if not all(np.isfinite(value) for value in factors.values()):
         raise ValueError("Inspect model support and initial values before sampling.")
-    idata = pm.sample(
+    dt = pm.sample(
         chains=4, cores=1, tune=1000, draws=1000,
         nuts_sampler="pymc", random_seed=seed,
     )
 
-idata.to_netcdf("diagnostics_raw.nc")  # Save before any postprocessing.
-posterior = idata["posterior"].to_dataset()
+dt.to_netcdf("diagnostics_raw.nc")  # Save before any postprocessing.
+posterior = dt["posterior"].to_dataset()
 summary = az.summary(
-    idata, var_names=["alpha", "beta"], ci_prob=0.89, ci_kind="eti",
+    dt, var_names=["alpha", "beta"], ci_prob=0.89, ci_kind="eti",
     round_to="none",
 )
 print(summary[["mean", "sd", "eti89_lb", "eti89_ub", "r_hat",
                "ess_bulk", "ess_tail", "mcse_mean", "mcse_sd"]])
-divergences_by_chain = idata["sample_stats"]["diverging"].sum("draw")
+divergences_by_chain = dt["sample_stats"]["diverging"].sum("draw")
 print("Divergences by chain:", divergences_by_chain)
 
 # The estimand is the mean-response change from x=-1 to x=1, in response units.
@@ -81,7 +81,7 @@ print("Contrast ESS at ETI tails:",
 
 # Deliberately damaged diagnostic fixture; preserve the genuine fit.
 original_alpha = posterior["alpha"].values.copy()
-shifted = idata.copy(deep=True)
+shifted = dt.copy(deep=True)
 first_chain = shifted["posterior"]["chain"].values[0]
 shifted["posterior"]["alpha"] = (
     shifted["posterior"]["alpha"]
@@ -95,27 +95,27 @@ shifted_rhat = az.rhat(shifted_values, method="rank")
 print(f"Intercept rank R-hat: genuine={original_rhat:.6f}, "
       f"shifted-chain fixture={shifted_rhat:.6f}")
 print("Original intercept unchanged:",
-      np.array_equal(idata["posterior"]["alpha"].values, original_alpha))
+      np.array_equal(dt["posterior"]["alpha"].values, original_alpha))
 
 # Enrich only the genuine fit; preserve observation identities in both groups.
-pm.compute_log_likelihood(idata, model=model)
+pm.compute_log_likelihood(dt, model=model)
 pp = pm.sample_posterior_predictive(
-    idata, model=model, var_names=["response"], random_seed=seed,
+    dt, model=model, var_names=["response"], random_seed=seed,
 )
-idata["posterior_predictive"] = pp["posterior_predictive"]
-idata.to_netcdf("diagnostics_enriched.nc")
+dt["posterior_predictive"] = pp["posterior_predictive"]
+dt.to_netcdf("diagnostics_enriched.nc")
 
 trace = az.plot_trace_dist(
-    idata, var_names=["alpha", "beta"], backend="matplotlib",
+    dt, var_names=["alpha", "beta"], backend="matplotlib",
 )
 trace.savefig("diagnostics_trace.png", bbox_inches="tight")
-rank = az.plot_rank(idata, var_names=["alpha", "beta"], backend="matplotlib")
+rank = az.plot_rank(dt, var_names=["alpha", "beta"], backend="matplotlib")
 rank.savefig("diagnostics_rank.png", bbox_inches="tight")
 ppc = az.plot_ppc_dist(
-    idata, var_names=["response"], kind="ecdf", backend="matplotlib",
+    dt, var_names=["response"], kind="ecdf", backend="matplotlib",
 )
 ppc.savefig("diagnostics_ppc.png", bbox_inches="tight")
-replicated = idata["posterior_predictive"]["response"]
+replicated = dt["posterior_predictive"]["response"]
 print("Observed response mean and range:", y.mean(), np.ptp(y))
 print("Replicated-dataset mean 89% ETI:",
       replicated.mean("obs").quantile([0.055, 0.945], dim=("chain", "draw")).values)
@@ -124,7 +124,7 @@ print("Replicated-dataset range 89% ETI:",
           [0.055, 0.945], dim=("chain", "draw")).values)
 
 # Prediction target: a new exchangeable row, not a new group or future time.
-loo = az.loo(idata, var_name="response", pointwise=True)
+loo = az.loo(dt, var_name="response", pointwise=True)
 print(f"LOO ELPD={loo.elpd:.3f}, SE={loo.se:.3f}, p={loo.p:.3f}")
 print("Pointwise observation identities:", loo.elpd_i["obs"].values)
 unreliable = (loo.pareto_k > loo.good_k) | ~np.isfinite(loo.pareto_k)
@@ -165,9 +165,9 @@ free model samples a prior target even if its output group is called `posterior`
 import arviz as az
 import arviz_stats  # registers xarray .azstats accessors
 
-idata = az.from_netcdf("posterior.nc")
-posterior = idata["posterior"].to_dataset()
-summary = az.summary(idata, var_names=["mu"], ci_prob=0.89,
+dt = az.from_netcdf("posterior.nc")
+posterior = dt["posterior"].to_dataset()
+summary = az.summary(dt, var_names=["mu"], ci_prob=0.89,
                      ci_kind="eti", round_to="none")
 print(summary[["mean", "sd", "eti89_lb", "eti89_ub",
                "ess_bulk", "ess_tail", "r_hat", "mcse_mean", "mcse_sd"]])
@@ -230,9 +230,9 @@ strong data. Preserve the original result when assessing a revised fit.
 ## Inspect actual chain and geometry plots
 
 ```python
-trace = az.plot_trace_dist(idata, var_names=["mu"], backend="matplotlib")
+trace = az.plot_trace_dist(dt, var_names=["mu"], backend="matplotlib")
 trace.savefig("trace.png", bbox_inches="tight")
-rank = az.plot_rank(idata, var_names=["mu"], backend="matplotlib")
+rank = az.plot_rank(dt, var_names=["mu"], backend="matplotlib")
 rank.savefig("rank.png", bbox_inches="tight")
 ```
 
@@ -245,7 +245,7 @@ automated convergence pass. `plot_rank_dist` also includes marginals.
 For a hierarchical model with `v` and vector `x`, mark divergences explicitly:
 
 ```python
-pair = az.plot_pair(idata, var_names=["v", "x"], coords={"component": [0]},
+pair = az.plot_pair(dt, var_names=["v", "x"], coords={"component": [0]},
                     visuals={"divergence": True}, backend="matplotlib")
 pair.savefig("pair.png", bbox_inches="tight")
 ```
@@ -269,9 +269,9 @@ Given a fitted PyMC model with observed response `y`:
 ```python
 import pymc as pm
 
-pp = pm.sample_posterior_predictive(idata, model=model, var_names=["y"])
-idata["posterior_predictive"] = pp["posterior_predictive"]
-az.plot_ppc_dist(idata, var_names=["y"], kind="ecdf")
+pp = pm.sample_posterior_predictive(dt, model=model, var_names=["y"])
+dt["posterior_predictive"] = pp["posterior_predictive"]
+az.plot_ppc_dist(dt, var_names=["y"], kind="ecdf")
 ```
 
 Check task-relevant discrepancies: location, spread, tails, zeros, residual

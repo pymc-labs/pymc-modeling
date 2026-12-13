@@ -109,7 +109,7 @@ Removing a transform leaves scientific support unchanged. For q=logit(p),
 coordinate measure. Transform-selection keys must identify free RVs.
 
 Utilities in `pymc.model.transform_values` consume a Dataset, not the whole
-DataTree. For example use `idata["posterior"].to_dataset()`. `unconstrain_values`
+DataTree. For example use `dt["posterior"].to_dataset()`. `unconstrain_values`
 uses natural free-RV names; `constrain_values` uses value-variable names from
 `model.rvs_to_values`. Supply every free RV and explicit sample dims (default
 chain/draw). Sample coordinates are preserved, but transformed core dimensions,

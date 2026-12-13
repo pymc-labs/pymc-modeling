@@ -7,7 +7,7 @@ description: Run a structured MCMC, predictive, and LOO diagnostic audit on a sa
 Follow the `arviz-diagnostics` skill to audit the target inference object (`$ARGUMENTS` if provided, otherwise identify the latest `.nc` DataTree or fit script in the workspace):
 
 1. **Identify provenance:** Report algorithm, chain count, warmup/draw counts, random seed (if recorded), and whether the fit is exploratory or intended for reportable inference.
-2. **Computational health (`idata["sample_stats"]` & `idata["posterior"]`):**
+2. **Computational health (`dt["sample_stats"]` & `dt["posterior"]`):**
    - Count divergences **by chain**; do not hide missing/nonfinite values.
    - Compute rank-normalized split R-hat, bulk ESS, tail ESS, and MCSE for all scientific estimands and key hierarchical/latent scales.
    - Check E-BFMI and inspect trace/rank/energy diagnostics for stuck or drifting chains.

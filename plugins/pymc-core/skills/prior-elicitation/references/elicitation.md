@@ -229,9 +229,9 @@ Explicitly prepare log-density groups before using ArviZ power diagnostics:
 ```python
 import arviz as az
 
-pm.stats.compute_log_prior(idata, model=model)
-pm.compute_log_likelihood(idata, model=model)
-sensitivity = az.psense_summary(idata)
+pm.stats.compute_log_prior(dt, model=model)
+pm.compute_log_likelihood(dt, model=model)
+sensitivity = az.psense_summary(dt)
 ```
 
 `psense`, `psense_summary`, `plot_psense_dist` and `plot_psense_quantities` have

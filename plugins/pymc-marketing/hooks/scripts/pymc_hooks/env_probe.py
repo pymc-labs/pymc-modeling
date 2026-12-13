@@ -75,7 +75,9 @@ def find_python_executable(cwd: str) -> str | None:
     return shutil.which("python3") or shutil.which("python")
 
 
-def probe_environment(cwd: str, timeout: float = 4.0) -> tuple[str | None, dict[str, str]]:
+def probe_environment(
+    cwd: str, timeout: float = 4.0
+) -> tuple[str | None, dict[str, str]]:
     """Run a fast, non-importing importlib.metadata version probe."""
     exe = find_python_executable(cwd)
     if not exe:
@@ -108,7 +110,7 @@ def build_compatibility_notes(versions: dict[str, str]) -> dict[str, str]:
     if arviz_mm is not None:
         if arviz_mm >= (1, 0):
             notes["arviz_datatree"] = (
-                'ArviZ 1.x detected: use xarray.DataTree mapping access (idata["posterior"], idata["sample_stats"]).'
+                'ArviZ 1.x detected: use xarray.DataTree mapping access (dt["posterior"], dt["sample_stats"]).'
             )
         else:
             notes["arviz_legacy"] = (
@@ -176,9 +178,11 @@ def build_compatibility_notes(versions: dict[str, str]) -> dict[str, str]:
         notes["nutpie_available"] = (
             f"nutpie {versions['nutpie']} available: prefer nutpie when compatible."
         )
-    if ("pymc" in versions or "pymc-marketing" in versions) and "h5netcdf" not in versions:
+    if (
+        "pymc" in versions or "pymc-marketing" in versions
+    ) and "h5netcdf" not in versions:
         notes["h5netcdf_missing"] = (
-            "h5netcdf not detected: check available xarray NetCDF engines before calling idata.to_netcdf()."
+            "h5netcdf not detected: check available xarray NetCDF engines before calling dt.to_netcdf()."
         )
     return notes
 

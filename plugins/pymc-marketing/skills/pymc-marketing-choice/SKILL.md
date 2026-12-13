@@ -44,12 +44,12 @@ selecting constructors and method names.
 3. **Check prior predictive shares & elasticities.** Simulate prior choice
    probabilities inside the reproducible pipeline script before fitting to ensure
    priors do not force degenerate 0/1 choice probabilities, and persist
-   `prior_predictive` into the saved `idata.nc` DataTree.
+   `prior_predictive` into the saved `inference.nc` DataTree.
 4. **Fit and diagnose.** Fit via genuine PyMC MCMC (`nuts_sampler="nutpie"`, 4+
    chains, explicit `random_seed`, preserving `sample_stats`) rather than
    substituting ad-hoc quadrature or hand-rolled SciPy samplers. Run posterior
    predictive checks inside the pipeline script and persist `posterior_predictive`
-   into `idata.nc` (not only in throwaway commands). Inspect divergences, rank
+   into `inference.nc` (not only in throwaway commands). Inspect divergences, rank
    R-hat, bulk/tail ESS, and MCSE (using `arviz-diagnostics` when `pymc-core` is
    installed). Watch for identification ridges in nested dissimilarity parameters
    and random-coefficient scales.

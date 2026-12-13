@@ -77,7 +77,7 @@ try:
     pm.set_data({"x": new_x, "offset": new_offset}, model=model,
                 coords={"obs_id": new_ids})
     predictions = pm.sample_posterior_predictive(
-        idata, model=model, predictions=True,
+        dt, model=model, predictions=True,
         var_names=["mu", "response"], freeze_vars=["alpha", "beta"],
         random_seed=42,
     )

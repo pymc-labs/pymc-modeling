@@ -86,37 +86,37 @@ with mlflow.start_run(experiment_id=experiment_id,
                      "packages": {d.metadata["Name"]: d.version
                                   for d in distributions()}}, "provenance/environment.json")
     mlflow.log_artifact(str(inputs), artifact_path="data")  # Synthetic, authorized data.
-    idata = pm.sample(model=model, **config, progressbar=False)
-    raw = root / "idata_raw.nc"
-    idata.to_netcdf(raw, engine="h5netcdf")  # Preserve the unprocessed fit first.
+    dt = pm.sample(model=model, **config, progressbar=False)
+    raw = root / "inference_raw.nc"
+    dt.to_netcdf(raw, engine="h5netcdf")  # Preserve the unprocessed fit first.
     mlflow.log_artifact(str(raw), artifact_path="inference")
 
-    pm.compute_log_likelihood(idata, model=model, progressbar=False)
+    pm.compute_log_likelihood(dt, model=model, progressbar=False)
     pp = pm.sample_posterior_predictive(
-        idata, model=model, var_names=["response"], random_seed=seed, progressbar=False,
+        dt, model=model, var_names=["response"], random_seed=seed, progressbar=False,
     )
-    idata["posterior_predictive"] = pp["posterior_predictive"]
-    enriched = root / "idata_enriched.nc"
-    idata.to_netcdf(enriched, engine="h5netcdf")
+    dt["posterior_predictive"] = pp["posterior_predictive"]
+    enriched = root / "inference_enriched.nc"
+    dt.to_netcdf(enriched, engine="h5netcdf")
     mlflow.log_artifact(str(enriched), artifact_path="inference")
-    print("groups:", idata.groups)
+    print("groups:", dt.groups)
 
-    summary = az.summary(idata, var_names=["alpha", "beta"], ci_prob=0.89,
+    summary = az.summary(dt, var_names=["alpha", "beta"], ci_prob=0.89,
                          ci_kind="eti", round_to="none")
     summary_path = root / "arviz_summary.csv"
     summary.to_csv(summary_path)
     mlflow.log_artifact(str(summary_path), artifact_path="diagnostics")
     print(summary)
-    loo = az.loo(idata, var_name="response", pointwise=True)
+    loo = az.loo(dt, var_name="response", pointwise=True)
     flagged = (loo.pareto_k > loo.good_k) | ~np.isfinite(loo.pareto_k)
     pointwise = xr.Dataset({"elpd_i": loo.elpd_i, "pareto_k": loo.pareto_k})
     pointwise_path = root / "loo_pointwise.nc"
     pointwise.to_netcdf(pointwise_path, engine="h5netcdf")
     mlflow.log_artifact(str(pointwise_path), artifact_path="diagnostics")
-    posterior = idata["posterior"]
+    posterior = dt["posterior"]
     metrics = {
         "retained_draws_total": posterior.sizes["chain"] * posterior.sizes["draw"],
-        "divergences": idata["sample_stats"]["diverging"].sum().item(),
+        "divergences": dt["sample_stats"]["diverging"].sum().item(),
         "rhat_max": np.max(summary["r_hat"].values),
         "ess_bulk_min": np.min(summary["ess_bulk"].values),
         "ess_tail_min": np.min(summary["ess_tail"].values),
@@ -134,14 +134,14 @@ with mlflow.start_run(experiment_id=experiment_id,
           "flagged:", metrics["pareto_k_flagged"], "warning:", loo.warning)
 
     downloaded = Path(mlflow.artifacts.download_artifacts(
-        run_id=run_id, artifact_path="inference/idata_enriched.nc",
+        run_id=run_id, artifact_path="inference/inference_enriched.nc",
         dst_path=str(root / "downloads"),
     ))
     assert sha256(downloaded.read_bytes()).digest() == sha256(enriched.read_bytes()).digest()
     with xr.open_datatree(downloaded, engine="h5netcdf") as reopened:
-        assert set(reopened.groups) == set(idata.groups)
-        for group in idata.groups:
-            xr.testing.assert_equal(reopened[group].to_dataset(), idata[group].to_dataset())
+        assert set(reopened.groups) == set(dt.groups)
+        for group in dt.groups:
+            xr.testing.assert_equal(reopened[group].to_dataset(), dt[group].to_dataset())
         print("downloaded artifact:", downloaded, "round-trip groups:", reopened.groups)
 
 matches = mlflow.search_runs(
@@ -197,8 +197,8 @@ for actual predictive criticism, plots and high-Pareto-k remedies.
 
 ## Storage, resource metrics and mocks
 
-Use consistent names such as `inference/idata_raw.nc`,
-`inference/idata_enriched.nc`, `diagnostics/arviz_summary.csv` and
+Use consistent names such as `inference/inference_raw.nc`,
+`inference/inference_enriched.nc`, `diagnostics/arviz_summary.csv` and
 `diagnostics/loo_pointwise.nc`. Serialize to a real local path, then upload that
 path; `log_artifact` does not serialize a DataTree. Reopen the local path returned
 by `download_artifacts`, not a `runs:/` URI with an xarray reader. DataTrees retain
