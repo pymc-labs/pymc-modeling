@@ -16,16 +16,36 @@ variance. Distinguish both in plots and reported uncertainty.
 
 ## Build a resizable prediction graph
 
+Declare all named data axes in model coords. Validate finite numeric arrays
+without masks before named wrapping: NaNs can pass through, and named shared
+observations do not trigger auto-imputation. Use an explicit missing-data model
+when needed. This example uses named computation and a fixed named outcome;
+do not create placeholder future outcomes.
+
 ```python
+import numpy as np
+import pymc as pm
+import pymc.dims as pmd
+
 # All arrays and prior/noise scales are supplied by the project's model.
+for name, values in {
+    "train_x": train_x, "train_offset": train_offset, "train_y": train_y,
+}.items():
+    if np.ma.isMaskedArray(values) or not np.isfinite(values).all():
+        raise ValueError(
+            f"{name} must be finite and unmasked; model missingness explicitly."
+        )
+
 with pm.Model(coords={"obs_id": train_ids}) as model:
-    x = pm.Data("x", train_x, dims="obs_id")
-    offset = pm.Data("offset", train_offset, dims="obs_id")
-    alpha = pm.Normal("alpha", 0, intercept_scale)
-    beta = pm.Normal("beta", 0, slope_scale)
-    mu = pm.Deterministic("mu", alpha + beta*x + offset, dims="obs_id")
-    pm.Normal("response", mu, known_noise_sd, observed=train_y,
-              shape=x.shape, dims="obs_id")
+    x = pmd.Data("x", train_x, dims="obs_id")
+    offset = pmd.Data("offset", train_offset, dims="obs_id")
+    alpha = pmd.Normal("alpha", 0, intercept_scale)
+    beta = pmd.Normal("beta", 0, slope_scale)
+    mu = pmd.Deterministic("mu", alpha + beta*x + offset, dims="obs_id")
+    pmd.Normal(
+        "response", mu, known_noise_sd,
+        observed=pmd.as_xtensor(train_y, dims="obs_id"), dims="obs_id",
+    )
 ```
 
 Only fix noise when genuinely known. Validate ordered unique IDs, finite values,

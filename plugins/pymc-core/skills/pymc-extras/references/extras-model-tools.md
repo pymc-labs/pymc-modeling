@@ -38,7 +38,7 @@ with pm.Model(coords={"group": ["a", "b", "c"]}) as hierarchical:
 - Ordinary tensors still have positional axes. `handle_dims` and
   `create_dim_handler` transpose/add axes by dimension names; they do not join or
   reorder observations by coordinate values. Validate alignment yourself.
-- `create_variable(..., xdist=True)` opts into experimental `pymc.dims`
+- `create_variable(..., xdist=True)` opts into `pymc.dims`
   distributions. Give named `xarray.DataArray` parameters, explicit `core_dims`
   for multivariate support, and verify operator support before mixing tensor types.
 - `Prior("Normal", sigma=...).create_likelihood_variable(name, mu=..., observed=...)`

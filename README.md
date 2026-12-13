@@ -124,6 +124,12 @@ Choose either a plugin installation or the Skills CLI/manual copy for a given sk
   - `causalpy` & `pymc-mlops`: independent SemVer.
 - Always use the consuming project's compatible Python environment. Never override dependency pins merely to load a skill or hook.
 
+For new models, prefer `pymc.dims` distributions and named operations when the
+installed APIs support the workflow. Preserve
+established models and use ordinary PyMC APIs for concrete compatibility
+limitations, explaining the reason and any explicit tensor conversions.
+Dimension names do not join or reorder coordinate values.
+
 See the [checked stack and dependency bounds](plugins/pymc-core/skills/pymc-extras/references/pymc-extras.md#resolve-compatibility-before-choosing-an-api) for the core/extras environment and [PyMC-Marketing autologging](plugins/pymc-mlops/skills/pymc-mlflow/references/marketing.md) for the MLflow/Marketing stack.
 
 ## Maintainer Checks
