@@ -21,4 +21,14 @@ jointly before and after the launch date.
    - **Net incremental sales** (new-product sales minus cannibalization)
    - Report posterior credible intervals for both SKU-level cannibalization and portfolio-level net lift.
 4. **Placebo checks:** Run an **in-time placebo** by setting a fake launch date earlier in the pre-intervention period; estimated "cannibalization" on the placebo window should be consistent with zero.
-5. **MCMC health:** Verify divergences, rank R-hat, bulk/tail ESS, and trace plots on all structural trend/seasonality and intervention parameters via `arviz-diagnostics`.
+5. **MCMC health:** Verify 0 unresolved divergences, rank R-hat `< 1.01`, bulk/tail ESS `>= 400`, and estimand MCSE via ArviZ 1.x `DataTree` bracket access (`dt["sample_stats"]["diverging"]`, `dt["posterior"]`); consult `arviz-diagnostics` for convergence failures, LOO/ELPD/Pareto-k, or detailed calibration.
+
+## Pre-Launch Anomalies and Counterfactual Estimands
+
+Inspect pre-launch residuals for isolated anomaly weeks or synchronized multi-SKU shocks before extrapolating counterfactual sales, and declare explicitly how those shocks relate to the target counterfactual estimand:
+
+1. **Known exogenous events** (holidays, outages, promotions): include explicit event covariates or indicators in both pre- and post-launch periods.
+2. **One-off pre-launch anomalies excluded from the normal-baseline counterfactual:** downweight isolated spikes with a symmetric heavy-tailed observation model (`StudentT` or a zero-mean covariance scale mixture) or explicit pre-launch anomaly indicators so they neither pull baseline level/trend estimates nor get re-simulated into post-launch counterfactual sums.
+3. **Recurring process shocks included in the counterfactual estimand:** declare that explicitly and verify that shock rate and magnitude are identifiable before simulating shock-inclusive counterfactuals; conflating a shock-inclusive predictive distribution with a normal-baseline counterfactual shifts cumulative counterfactual sums and biases estimated cannibalization and net incremental lift.
+
+**PyMC-Marketing 1.5 API note:** `MVITS.default_model_config` uses a light-tailed `TruncatedNormal(lower=0)` likelihood, and `inform_default_prior()` requires the default `Normal` intercept and `HalfNormal` sigma. When overriding `model_config["likelihood"]` with a heavy-tailed family such as `StudentT`, supply explicit priors in `model_config` rather than relying on `inform_default_prior()`.

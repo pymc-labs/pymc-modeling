@@ -1,9 +1,11 @@
 ---
 name: prior-elicitation
 description: >-
-  Elicit and check Bayesian prior assumptions in meaningful units. Use for expert
-  quantiles, PreliZ, constrained priors, prior-predictive plausibility and prior
-  sensitivity, including power scaling, regularized horseshoe and R2D2 assumptions.
+  Elicit, calibrate, and test Bayesian prior assumptions in meaningful units.
+  Use for expert quantiles, PreliZ, constrained priors, regularized horseshoe
+  or R2D2 shrinkage priors, GP lengthscale calibration, and formal prior
+  sensitivity or power-scaling studies—skip for routine weakly informative
+  defaults covered by a primary modeling skill.
 ---
 
 # Prior elicitation
@@ -35,18 +37,31 @@ quantity's meaning to a distribution, then check its observable implications.
    plausibility judgments, beyond observed-range coverage. Revisit assumptions
    when predictions are implausible, preserving support and simulation uncertainty.
    These are plausibility checks, not SBC of an inference implementation.
-5. **Assess reasonable alternatives.** Vary plausible scales and tails while
-   holding data, likelihood, transformations and estimand fixed for a prior
-   sensitivity comparison. Rough exploratory fits can flag which assumptions to
-   investigate; run reportable sensitivity fits with genuine MCMC (`chains >= 4`,
-   preserving `sample_stats`, not ad-hoc quadrature or hand-rolled SciPy samplers)
-   and diagnose every posterior supporting reported conclusions with
-   divergences, rank R-hat, bulk/tail ESS, estimand-specific MCSE and trace/rank plots.
+5. **Assess reasonable alternatives.** Distinguish **local hyperparameter
+   perturbations** within one family (e.g., modest shifts in sparsity count or
+   `±20%` scale tweaks) from **structural / family-level reference contrasts**
+   while holding data, likelihood, transformations and estimand fixed. In weakly
+   identified or high-dimensional regimes (`p ~ n`, sparse GPs, small group
+   counts), pair local perturbations with a plausible non-sparse or genuinely
+   broader (yet physically admissible) reference prior—such as a weakly
+   informative Gaussian/Ridge baseline of comparable marginal predictor scale—
+   avoiding absurd strawman scales that violate domain units. Rough exploratory
+   fits can flag which assumptions to investigate; run reportable sensitivity
+   fits with genuine MCMC (`chains >= 4`, preserving `sample_stats`, not ad-hoc
+   quadrature or hand-rolled SciPy samplers) and diagnose every posterior
+   supporting reported conclusions with divergences, rank R-hat, bulk/tail ESS,
+   estimand-specific MCSE and trace/rank plots.
 6. **Report the actual sensitivity.** Compare physical-scale effects, meaningful
-   event probabilities, uncertainty intervals and new-observation predictions.
-   Stable answers over a few priors do not prove data dominance, global robustness
-   or model adequacy. Power sensitivity is local and also needs reliable
-   importance weights; its heuristic labels are not scientific decisions.
+   event probabilities, uncertainty intervals and new-observation predictions,
+   distinguishing **parameter sensitivity** (expected under collinearity or
+   bounded-domain GP amplitude/lengthscale confounding) from **predictive
+   sensitivity** (held-out forecasts and decisions). If a plausible weaker
+   reference baseline fails to identify parameters, diverges severely, or
+   materially shifts predictions, report that as direct evidence of strong prior
+   sensitivity. Stable answers over a few nearby priors do not prove data
+   dominance, global robustness or model adequacy. Power sensitivity is local
+   and also needs reliable importance weights; its heuristic labels are not
+   scientific decisions.
 
 ## Model construction & quick syntax
 

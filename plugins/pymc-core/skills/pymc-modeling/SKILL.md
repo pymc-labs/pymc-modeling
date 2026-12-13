@@ -24,6 +24,7 @@ Load only the primary skill needed; add a specialist skill only when the task
 genuinely requires its domain workflow:
 
 - Construct, fit or initialize a model: `pymc-modeling`.
+- Formula-expressible GLMs, hierarchical/distributional regressions, and response-scale marginal effects (when `bambi` is installed): `bambi-modeling`.
 - `pymc-extras` distributions, marginalization, state-space models or factories: `pymc-extras`.
 - Elicit prior assumptions, PreliZ or shrinkage priors: `prior-elicitation`.
 - Diagnose an existing completed fit or run LOO/PPC audits: `arviz-diagnostics`.
@@ -112,6 +113,7 @@ requires them.
 | In-sample criticism and new-input prediction | [Predictive checks](references/predictive-checks.md) |
 | Tree ensembles and prediction state | [BART](references/bart.md) |
 | Basis penalties and distributional predictors | [Splines](references/splines-distributional.md) |
+| Formula-based hierarchical/distributional GLMs and `bmb.interpret` (when `bambi` is installed) | [Bambi modeling skill](../bambi-modeling/SKILL.md) |
 | Simulated-data experiments, SBC, numerical oracles and mocks | [Model testing](references/model-testing.md) |
 | Advanced numerical and extension interfaces | [Interface boundaries](references/interface-boundaries.md) |
 

@@ -10,7 +10,7 @@
   - Uncorrelated intercept and slope: `(1 | group) + (0 + x | group)`.
   - `noncentered=True` (default) helps weakly informed groups avoid Neal's funnel; switch to `noncentered=False` if strong group-level data causes slow mixing or divergences under non-centering.
 - **Splines:** `bs(x, df=...)` or `cr(x, df=...)` via `formulae` for smooth nonlinear effects.
-- **Distributional models:** Pass `bmb.Formula("y ~ x", "sigma ~ x")` to model both location and scale (or shape/zero-inflation) as functions of predictors.
+- **Distributional models:** Pass `bmb.Formula("y ~ x + (1 + x | group)", "alpha ~ (1 | group)")` (or `"sigma ~ x"`) to model both location and scale/shape/overdispersion as functions of predictors or groups. Common auxiliary parameter names are `sigma` (Gaussian/Student-t), `alpha` (Gamma/NegativeBinomial), and `kappa` (Beta). Always verify default links before fitting: `family="gamma"` defaults to `link={"mu": "inverse", "alpha": "log"}`, so pass `link={"mu": "log", "alpha": "log"}` explicitly when a log-mean link is intended.
 
 ## Prior Inspection and Overrides
 

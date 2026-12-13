@@ -59,9 +59,13 @@ PyMC-Marketing.
    into the saved DataTree (not only in throwaway commands); adding likelihoods or
    predictions later requires saving the enriched output too.
 4. **Log diagnostics, not reassurance.** Preserve chain identities and actual
-   draws. Missing/nonfinite diagnostics are unresolved, not zero. A draw-count
-   threshold, run tag or attractive summary is not convergence evidence. Use
-   `arviz-diagnostics` for computation, predictive checks and reliable comparison.
+   draws. On PyMC 6+ / ArviZ 1.x, `mmm.idata` and saved `inference.nc` archives
+   are `xarray.DataTree` objects: access groups with bracket indexing
+   (`mmm.idata["posterior"]`, `mmm.idata["sample_stats"]["diverging"]`,
+   `dt["posterior"]`) rather than legacy attribute access. Missing/nonfinite
+   diagnostics are unresolved, not zero. A draw-count threshold, run tag or
+   attractive summary is not convergence evidence. Consult `arviz-diagnostics`
+   for convergence failures, LOO/ELPD/Pareto-k, or detailed calibration.
 5. **Retrieve and check.** Download artifacts through MLflow to local paths,
    reopen the DataTree, and check groups, coordinates and required variables.
    A remote artifact URI is not a local NetCDF filename.

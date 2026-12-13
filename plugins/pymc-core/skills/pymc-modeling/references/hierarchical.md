@@ -101,6 +101,18 @@ Correlated intercepts and slopes call for an appropriately scaled joint populati
 prior. Crossed/nested effects need separate indexing maps and connectivity/aliasing
 checks, not a single group column reused indiscriminately.
 
+### Group-varying dispersion and nonlinear links
+
+During posterior predictive criticism, check residual spread or coefficient of
+variation **stratified by group**, not only pooled across the dataset. When
+observation dispersion differs materially across groups, model scale, shape, or
+overdispersion parameters hierarchically by group (with partial pooling so sparse
+groups borrow strength) rather than assuming one shared dispersion parameter.
+Under non-identity links (such as log or logit), separate link-scale coefficients
+from **natural-scale average marginal effects** (`dE[y | x, z, g] / dx`),
+computing derivatives draw-wise over the joint posterior before averaging within
+groups or across covariate profiles.
+
 ## Quantify pooling
 
 For known observation sigma and group mean ybar_j,

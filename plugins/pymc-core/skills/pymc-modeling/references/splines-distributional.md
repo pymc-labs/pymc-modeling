@@ -88,6 +88,7 @@ silently clip inputs. Uncertain knots/locations require a different model.
 | Likelihood | Linked parameters and variance |
 |---|---|
 | Normal | mu=X beta_mu, sigma=exp(Z beta_sigma); sigma is SD, not variance. |
+| Gamma | mu=exp(X beta_mu), alpha=exp(Z beta_alpha); pass `alpha=alpha, beta=alpha/mu` or `mu=mu, sigma=mu/sqrt(alpha)` (not `(alpha, mu)`); Var=mu²/alpha, CV=1/sqrt(alpha). |
 | Beta | mu=sigmoid(X beta_mu), phi=exp(Z beta_phi); alpha=mu*phi, beta=(1-mu)*phi; Var=mu(1-mu)/(phi+1). |
 | NegativeBinomial | mu=exp(X beta_mu), alpha=exp(Z beta_alpha); Var=mu+mu²/alpha. alpha is inverse overdispersion, not variance. |
 
@@ -100,10 +101,22 @@ with model:
     pm.Normal("response", mu=mu, sigma=sigma, observed=y, dims="obs_id")
 ```
 
-Fit both predictors jointly and preserve joint posterior draws. Beta endpoints
+Fit both predictors jointly and preserve joint posterior draws. Scale or shape
+predictors can also carry hierarchical group effects (partially pooled across
+groups) when residual dispersion varies by group. Beta endpoints
 need an explicit zero/one or measurement model rather than jitter. Counts need
 integer support; varying exposure belongs as a known log-mu offset. More flexible
 scale/shape predictors can be weakly identified and need prior/PPC sensitivity.
+
+### Curvature and derivative stability under nonlinear links
+
+Avoid unregularized global polynomials inside exponential or other nonlinear
+links when estimating natural-scale derivatives (`dE[y]/dx`) or predicting near
+covariate boundaries: tail curvature on the link scale is strongly amplified by
+the inverse link and can destabilize marginal slopes even when in-sample mean
+fit looks plausible. Prefer penalized splines or low-order smooths validated via
+LOO/ELPD and posterior derivative checks over unregularized high-order
+polynomial expansions.
 
 If log q=a+b*z with independent Normal coefficients,
 

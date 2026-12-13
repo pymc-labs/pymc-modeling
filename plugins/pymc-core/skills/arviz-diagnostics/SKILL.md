@@ -1,11 +1,12 @@
 ---
 name: arviz-diagnostics
 description: >-
-  Diagnose existing Bayesian inference output and evaluate fitted predictions
-  with modern ArviZ DataTree summaries, divergences, rank R-hat, ESS and Monte
-  Carlo precision. Use for posterior predictive checks, calibration, LOO/ELPD,
-  Pareto k, stacking, grouped or temporal validation, survival diagnostics and
-  Bayes-factor interpretation.
+  Audit existing Bayesian inference output, troubleshoot convergence failures,
+  and run formal model comparison or calibration checks with modern ArviZ
+  DataTree workflows. Use for LOO/ELPD, Pareto k, stacking, grouped or temporal
+  validation, survival diagnostics, Bayes-factor interpretation, and detailed
+  PPC/MCSE audits—skip when a primary modeling skill's built-in MCMC and PPC
+  checklist suffices.
 ---
 
 # ArviZ diagnostics

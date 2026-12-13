@@ -37,8 +37,16 @@ examples to another release.
    `HillSaturation`, `MichaelisMentenSaturation`) scaled to normalized spend.
    Validate the saturation functional form against chronological holdout fit
    and lift-test calibration rather than hard-coding one curve blindly—curvature
-   and inflection assumptions shift ROAS/mROAS materially. Configure priors
-   explicitly via `Prior(...)` rather than trusting defaults blindly.
+   and inflection assumptions shift ROAS/mROAS materially. When time-ordered
+   residuals (by geo or segment when multidimensional) reveal smooth
+   multi-quarter or multi-year baseline drift beyond fixed annual seasonality,
+   model baseline evolution with a smooth time-varying intercept
+   (`time_varying_intercept` / HSGP / low-frequency basis) rather than forcing a
+   rigid linear trend across turning points; keep GP lengthscale and amplitude
+   priors tight enough to avoid absorbing static media signal, and note that
+   stationary GPs revert toward their prior mean beyond the training window.
+   Configure priors explicitly via `Prior(...)` rather than trusting defaults
+   blindly.
 4. **Check prior predictive plausibility.** Run `mmm.sample_prior_predictive(...)`
    inside the reproducible pipeline script before fitting; inspect implied
    baseline vs media share, response scales, and channel ROAS distributions, and
@@ -53,8 +61,9 @@ examples to another release.
    `mmm.sample_posterior_predictive(...)` inside the pipeline script so
    `prior_predictive`, `posterior_predictive`, and `sample_stats` are persisted
    in `inference.nc` (not only in throwaway commands), and audit divergences, rank
-   R-hat, bulk/tail ESS, MCSE, and posterior predictive fit (via
-   `mmm.idata["sample_stats"]` / `mmm.idata["posterior"]`, where `mmm.idata` is an `xarray.DataTree`).
+   R-hat (`< 1.01`), bulk/tail ESS (`>= 400`), MCSE, and time-ordered residual
+   drift / posterior predictive fit (via `mmm.idata["sample_stats"]` /
+   `mmm.idata["posterior"]`, where `mmm.idata` is an `xarray.DataTree`).
 6. **Calibrate with experiments when available.** Incorporate geo/conversion
    lift tests via `add_lift_test_measurements` to anchor observational
    attribution against experimental incrementality, and compare pre- vs

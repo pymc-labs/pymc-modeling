@@ -213,6 +213,10 @@ Hold likelihood, observation identities, transformations and estimand fixed.
 Vary plausible scale **and** tail assumptions. For example, compare a baseline
 Normal, a wider Normal and a Student-t matching the baseline central mass; these
 are distinct scientific assumptions, not guaranteed interchangeable priors.
+In weakly identified or high-dimensional models, distinguish local tuning tweaks
+within one structured family from a plausible weaker/non-sparse reference
+baseline (without resorting to unphysical strawman scales), and separate
+parameter sensitivity from predictive sensitivity.
 
 Diagnose every fit before comparing physical-scale means, 89% ETIs, meaningful
 event probabilities such as `P(theta > threshold)`, and new-observation
