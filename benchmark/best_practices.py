@@ -751,7 +751,7 @@ def evaluate_best_practices(
     workflows that skip prior/posterior predictive checks, omit seeds, or use
     legacy ArviZ 0.x attribute group access on PyMC 6+ DataTree stacks.
     """
-    is_pymc6 = runtime_profile in {"core", "marketing"}
+    is_pymc6 = runtime_profile in {"core", "extras", "marketing"}
     has_bracket_dt, has_legacy_attr = inspect_datatree_syntax(script_text, tree)
     modern_dt_ok = (not has_legacy_attr) if is_pymc6 else True
     prior_pp_ok = (
@@ -803,7 +803,7 @@ def score_tier_b_workflow(
     ppc_applicable: bool = True,
 ) -> dict[str, Any]:
     """Compute strictly task-applicable workflow-quality telemetry."""
-    is_pymc6 = runtime_profile in {"core", "marketing"}
+    is_pymc6 = runtime_profile in {"core", "extras", "marketing"}
     has_bracket_dt, has_legacy_attr = inspect_datatree_syntax(script_text, tree)
     uses_datatree_brackets: bool | None = (
         (not has_legacy_attr and (has_bracket_dt or bool(idata_meta.get("valid"))))
@@ -817,7 +817,7 @@ def score_tier_b_workflow(
         )
     )
     if pymc_dims_applicable is None:
-        pymc_dims_applicable = runtime_profile == "core"
+        pymc_dims_applicable = runtime_profile in {"core", "extras"}
     uses_pymc_dims: bool | None = (
         bool(re.search(r"""\bpymc\.dims\b""", script_text))
         if pymc_dims_applicable

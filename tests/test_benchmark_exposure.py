@@ -90,9 +90,10 @@ def test_actual_inventory_is_the_frozen_thirteen():
     assert len(found) == 13
     assert {p.parents[1].name for p in found.values()} == PLUGINS
     assert set(exposure.RUNTIME_PROFILES) == set(exposure.SKILLS)
-    # Marketing and core pins conflict; no skill may need both.
+    # Marketing, extras, causalpy, and core pins conflict; no skill may need more than one.
     assert {exposure.RUNTIME_PROFILES[s] for s in exposure.SKILLS} == {
         "core",
+        "extras",
         "marketing",
         "causalpy",
     }

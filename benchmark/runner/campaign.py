@@ -34,7 +34,12 @@ DEFAULT_MODEL = "gpt-6.2-sol"
 DEFAULT_THINKING = "high"
 DEFAULT_PREVIOUS = "50fcfd015a98254378dfb1050df1742267ccb3c9"
 DEFAULT_CANDIDATE = "b95f973508773a0e617f84952d13846a53b4612b"
-EXPECTED_PYMC = {"core": "6.4.0", "marketing": "6.3.2", "causalpy": "5.28.5"}
+EXPECTED_PYMC = {
+    "core": "6.5.0",
+    "extras": "6.4.0",
+    "marketing": "6.4.0",
+    "causalpy": "5.28.5",
+}
 MAX_SHELL_OUTPUT_CHARS = 24000
 MAX_READ_OUTPUT_CHARS = 32000
 WORKER_SHELL_TIMEOUT = 540

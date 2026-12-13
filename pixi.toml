@@ -1,26 +1,31 @@
 [workspace]
 channels = ["conda-forge"]
 name = "pymc-modeling"
-platforms = [{ platform = "linux-64", glibc = "2.35" }]
+platforms = ["linux-64"]
+
+[system-requirements]
+libc = { family = "glibc", version = "2.35" }
 
 [tasks]
 test = "pytest"
 test-plugins = "pytest tests/test_plugins.py tests/test_hooks.py"
 sync-plugins = "python3 scripts/sync_plugins.py"
 check-sync = "python3 scripts/sync_plugins.py --check"
-check = "ruff check tests shared scripts plugins"
-format = "ruff format tests shared scripts"
+check = "ruff check tests shared scripts plugins benchmark"
+format = "ruff format tests shared scripts benchmark"
 
 [dependencies]
 python = ">=3.13,<3.15"
 
 [pypi-dependencies]
-pytensor = ">=3.3.6,<3.4"
 numpy = ">=2,<3"
 scipy = ">=1,<2"
 numba = ">=0.67,<0.68"
 pytest = ">=9,<10"
 ruff = "*"
+
+[feature.pytensor-current.pypi-dependencies]
+pytensor = ">=3.4,<3.5"
 
 [feature.jax.pypi-dependencies]
 jax = ">=0.11,<0.12"
@@ -32,12 +37,13 @@ torch = { version = ">=2.14,<3", index = "https://download.pytorch.org/whl/cpu" 
 mlx = { version = ">=0.32,<0.33", extras = ["cpu"] }
 
 [feature.extras.pypi-dependencies]
-pymc-extras = { version = ">=0.16,<0.17", extras = ["histogram"] }
+pytensor = ">=3.3.8,<3.4"
+pymc-extras = { version = ">=0.17,<0.18", extras = ["histogram"] }
 h5netcdf = { version = ">=1.8.1,<2", extras = ["h5py"] }
 
 [environments]
-default = { features = [], solve-group = "cpu" }
-jax = { features = ["jax"], solve-group = "cpu" }
-pytorch = { features = ["pytorch"], solve-group = "cpu" }
-mlx = { features = ["mlx"], solve-group = "cpu" }
+default = { features = ["pytensor-current"], solve-group = "cpu" }
+jax = { features = ["pytensor-current", "jax"], solve-group = "cpu" }
+pytorch = { features = ["pytensor-current", "pytorch"], solve-group = "cpu" }
+mlx = { features = ["pytensor-current", "mlx"], solve-group = "cpu" }
 extras = { features = ["extras"], solve-group = "extras" }

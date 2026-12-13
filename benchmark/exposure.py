@@ -40,16 +40,17 @@ SKILLS = (
 )
 
 # Participant runtimes are separate external resources. The checked stacks are
-# mutually incompatible (core: PyMC 6.4; marketing and MLflow: PyMC 6.3.x with
-# PyMC-Marketing 1.2.0; CausalPy: its own pins), so a worker image serves exactly
-# one profile and both arms of a task must use the same image.
+# mutually incompatible (core: PyMC 6.5 + PyTensor 3.4; extras: PyMC 6.4 +
+# pymc-extras 0.17; marketing and MLflow: PyMC 6.4 + PyMC-Marketing 1.5;
+# CausalPy: 0.9.x on PyMC 5.28), so a worker image serves exactly one profile
+# and all arms of a task must use the same image.
 RUNTIME_PROFILES = {
     "arviz-diagnostics": "core",
     "bambi-modeling": "core",
     "causalpy-inference": "causalpy",
     "nutpie-sampling": "core",
     "prior-elicitation": "core",
-    "pymc-extras": "core",
+    "pymc-extras": "extras",
     "pymc-marketing-causal": "marketing",
     "pymc-marketing-choice": "marketing",
     "pymc-marketing-clv": "marketing",

@@ -33,7 +33,7 @@ from .. import outcomes
 
 TASK_ID = "extras-statespace-and-marginalization"
 TASK_VERSION = "3.0.0"
-RUNTIME_PROFILE = "core"
+RUNTIME_PROFILE = "extras"
 ASSESSOR_MODULE = "benchmark.tasks.extras_statespace"
 
 REGIMES = (

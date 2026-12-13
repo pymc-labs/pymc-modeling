@@ -549,7 +549,7 @@ def test_all_eight_outcomes_v3_families_build_cleanly_without_hint_leakage():
         "mlops-restoration-audit",
     }
     assert set(registry) == expected_ids
-    assert set(profiles.values()) == {"core", "marketing", "causalpy"}
+    assert set(profiles.values()) == {"core", "extras", "marketing", "causalpy"}
 
     # Clean-control invariant across all 8 expert families: zero workflow checklists,
     # zero library mandates, zero trap spoilers, and neutral I/O block only.
