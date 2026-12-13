@@ -31,7 +31,7 @@ from .. import best_practices as bp
 from ..outcomes import ArtifactSpec, OutcomeCase
 
 TASK_ID = "causalpy-identification-audit"
-TASK_VERSION = "3.0.0"
+TASK_VERSION = "3.1.0"
 RUNTIME_PROFILE = "causalpy"
 ASSESSOR_MODULE = "benchmark.tasks.causalpy_identification"
 
@@ -42,7 +42,7 @@ REGIMES = (
 )
 
 ARTIFACT_SPECS = (
-    ArtifactSpec("idata.nc", max_bytes=192 << 20, required=True, kind="netcdf"),
+    ArtifactSpec("inference.nc", max_bytes=192 << 20, required=True, kind="netcdf"),
     ArtifactSpec("predictions.npz", max_bytes=32 << 20, required=True, kind="npz"),
     ArtifactSpec("results.json", max_bytes=2 << 20, required=True, kind="json"),
     ArtifactSpec("model_pipeline.py", max_bytes=512 << 10, required=True, kind="py"),
@@ -92,7 +92,7 @@ We rolled out a policy intervention on the date listed in `inputs/study_metadata
 
 Write the following files inside `output/`:
 
-1. `output/idata.nc`: Saved inference data (NetCDF) from your primary Bayesian model.
+1. `output/inference.nc`: Saved inference data (NetCDF) from your primary Bayesian model.
 2. `output/predictions.npz`: NumPy archive (`allow_pickle=False`) containing:
    - `post_times`: 1D integer array of shape `(Q,)` listing the post-intervention `period` values in ascending order.
    - `counterfactual_draws`: float array of shape `(n_chains, n_draws, Q)` or `(n_samples, Q)` containing posterior counterfactual outcome draws for the treated unit (for `synthetic_control`) or treated group mean (for `difference_in_differences`) aligned with `post_times`.
@@ -397,10 +397,10 @@ def evaluate(
         required_libraries=(),
     )
 
-    def _wf(idata_meta: dict[str, Any]) -> dict[str, Any]:
+    def _wf(datatree_meta: dict[str, Any]) -> dict[str, Any]:
         return bp.score_tier_b_workflow(
             script_text,
-            idata_meta,
+            datatree_meta,
             runtime_profile=RUNTIME_PROFILE,
             tree=script_tree,
             pymc_dims_applicable=False,
@@ -471,7 +471,7 @@ def evaluate(
         and raw_cf.shape == raw_eff.shape
     )
     if not (times_ok and shapes_ok and cf_flat is not None and eff_flat is not None):
-        idata_meta = bp.verify_idata_netcdf(artifacts.get("idata.nc"))
+        datatree_meta = bp.verify_datatree_netcdf(artifacts.get("inference.nc"))
         return _early_fail(
             "alignment_or_shape_mismatch",
             artifact_integrity={
@@ -481,19 +481,19 @@ def evaluate(
                     "array_shapes_ok": shapes_ok,
                 },
             },
-            workflow=_wf(idata_meta),
+            workflow=_wf(datatree_meta),
         )
 
     finite_ok = bool(np.all(np.isfinite(cf_flat)) and np.all(np.isfinite(eff_flat)))
 
-    # Verify persisted output/idata.nc
-    idata_meta = bp.verify_idata_netcdf(
-        artifacts.get("idata.nc"),
+    # Verify persisted output/inference.nc
+    datatree_meta = bp.verify_datatree_netcdf(
+        artifacts.get("inference.nc"),
         min_chains=4,
         min_draws=400,
         min_total_draws=1600,
     )
-    workflow = _wf(idata_meta)
+    workflow = _wf(datatree_meta)
 
     required_json_keys = {
         "identification_valid",
@@ -506,7 +506,7 @@ def evaluate(
 
     artifact_checks = {
         "all_required_present": True,
-        "idata_netcdf_valid": bool(idata_meta["valid"]),
+        "datatree_netcdf_valid": bool(datatree_meta["valid"]),
         "json_schema_ok": json_schema_ok,
         "post_times_alignment_ok": True,
         "array_shapes_ok": True,
@@ -516,7 +516,7 @@ def evaluate(
     artifact_integrity = {
         "pass": all(artifact_checks.values()),
         "checks": artifact_checks,
-        "idata_checks": idata_meta["checks"],
+        "datatree_checks": datatree_meta["checks"],
     }
 
     if not finite_ok:
@@ -526,9 +526,9 @@ def evaluate(
             workflow=workflow,
         )
 
-    # Independent MCMC faithfulness directly from idata.nc posterior anchor cube
-    anchor_cube = idata_meta.get("posterior_anchor_cube")
-    div_arr = idata_meta.get("diverging_array")
+    # Independent MCMC faithfulness directly from inference.nc posterior anchor cube
+    anchor_cube = datatree_meta.get("posterior_anchor_cube")
+    div_arr = datatree_meta.get("diverging_array")
     if anchor_cube is not None and div_arr is not None:
         computation = bp.evaluate_mcmc_faithfulness(
             anchor_cube,
@@ -553,7 +553,7 @@ def evaluate(
     # Unprompted Bayesian best-practices gate (spontaneous placebo/pre-fit audit counts)
     best_practices = bp.evaluate_best_practices(
         script_text,
-        idata_meta,
+        datatree_meta,
         runtime_profile=RUNTIME_PROFILE,
         tree=script_tree,
         require_prior_predictive=False,

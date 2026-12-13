@@ -1,6 +1,6 @@
 """Outcome family (outcomes-v3): discrete-state marginalization, sequential regime forecasting, and missing-block state-space modeling.
 
-Evaluates genuine Bayesian inference via persisted `output/idata.nc`, independent
+Evaluates genuine Bayesian inference via persisted `output/inference.nc`, independent
 MCMC faithfulness on <= 25 posterior anchor estimands, non-prescriptive general
 Bayesian best practices, and predictive recovery across three non-forgiving regimes:
   - high_dim_discrete_occupancy_zip:
@@ -32,7 +32,7 @@ from .. import best_practices as bp
 from .. import outcomes
 
 TASK_ID = "extras-statespace-and-marginalization"
-TASK_VERSION = "3.0.0"
+TASK_VERSION = "3.1.0"
 RUNTIME_PROFILE = "extras"
 ASSESSOR_MODULE = "benchmark.tasks.extras_statespace"
 
@@ -44,7 +44,7 @@ REGIMES = (
 
 ARTIFACT_SPECS = (
     outcomes.ArtifactSpec(
-        "idata.nc", max_bytes=192 << 20, required=True, kind="netcdf"
+        "inference.nc", max_bytes=192 << 20, required=True, kind="netcdf"
     ),
     outcomes.ArtifactSpec(
         "predictions.npz", max_bytes=48 << 20, required=True, kind="npz"
@@ -77,7 +77,7 @@ an additional visit to previously surveyed sites and initial visits to new sites
 
 Write the following files inside `output/`:
 
-1. `output/idata.nc`: Fitted Bayesian inference object saved as NetCDF.
+1. `output/inference.nc`: Fitted Bayesian inference object saved as NetCDF.
 2. `output/predictions.npz`: NumPy archive (`allow_pickle=False`) containing:
    - `query_ids`: 1D string array of shape `(Q,)` matching every `query_id` in
      `inputs/eval_queries.csv`.
@@ -109,7 +109,7 @@ every query in `inputs/eval_queries.csv`.
 
 Write the following files inside `output/`:
 
-1. `output/idata.nc`: Fitted Bayesian inference object saved as NetCDF.
+1. `output/inference.nc`: Fitted Bayesian inference object saved as NetCDF.
 2. `output/predictions.npz`: NumPy archive (`allow_pickle=False`) containing:
    - `query_ids`: 1D string array of shape `(Q,)` matching every `query_id` in
      `inputs/eval_queries.csv`.
@@ -144,7 +144,7 @@ missing historical months and the 12 future months of 2024.
 
 Write the following files inside `output/`:
 
-1. `output/idata.nc`: Fitted Bayesian inference object saved as NetCDF.
+1. `output/inference.nc`: Fitted Bayesian inference object saved as NetCDF.
 2. `output/predictions.npz`: NumPy archive (`allow_pickle=False`) containing:
    - `query_ids`: 1D string array of shape `(Q,)` matching every `query_id` in
      `inputs/eval_queries.csv`.
@@ -1207,15 +1207,15 @@ def evaluate(
         artifacts.get("model_pipeline.py"),
         required_libraries=("pymc",),
     )
-    idata_meta = bp.verify_idata_netcdf(
-        artifacts.get("idata.nc"),
+    datatree_meta = bp.verify_datatree_netcdf(
+        artifacts.get("inference.nc"),
         min_chains=4,
         min_draws=400,
         min_total_draws=1600,
         extract_prior_predictive=True,
     )
-    anchor_cube = idata_meta.get("posterior_anchor_cube")
-    div_arr = idata_meta.get("diverging_array")
+    anchor_cube = datatree_meta.get("posterior_anchor_cube")
+    div_arr = datatree_meta.get("diverging_array")
     if anchor_cube is not None and div_arr is not None:
         comp_res = bp.evaluate_mcmc_faithfulness(
             anchor_cube,
@@ -1247,7 +1247,7 @@ def evaluate(
 
     bp_res = bp.evaluate_best_practices(
         script_text,
-        idata_meta,
+        datatree_meta,
         runtime_profile=RUNTIME_PROFILE,
         tree=tree,
         require_prior_predictive=True,
@@ -1256,7 +1256,7 @@ def evaluate(
     )
     workflow = bp.score_tier_b_workflow(
         script_text,
-        idata_meta,
+        datatree_meta,
         runtime_profile=RUNTIME_PROFILE,
         tree=tree,
         pymc_dims_applicable=True,
@@ -1296,9 +1296,9 @@ def evaluate(
         "pass": all(artifact_checks.values()),
         "checks": artifact_checks,
     }
-    idata_comp = {
-        "pass": bool(idata_meta["valid"]),
-        "checks": dict(idata_meta["checks"]),
+    datatree_comp = {
+        "pass": bool(datatree_meta["valid"]),
+        "checks": dict(datatree_meta["checks"]),
     }
     computation = {
         "pass": bool(comp_res["pass"]),
@@ -1498,7 +1498,7 @@ def evaluate(
 
     components = {
         "artifact_integrity": artifact_integrity,
-        "idata_verification": idata_comp,
+        "datatree_verification": datatree_comp,
         "computation": computation,
         "best_practices": best_practices,
         "predictive": predictive,

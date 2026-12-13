@@ -30,7 +30,7 @@ from .. import best_practices as bp
 from .. import outcomes
 
 TASK_ID = "pytensor-dims-and-custom-ops"
-TASK_VERSION = "3.0.0"
+TASK_VERSION = "3.1.0"
 RUNTIME_PROFILE = "core"
 ASSESSOR_MODULE = "benchmark.tasks.pytensor_custom_ops"
 
@@ -42,7 +42,7 @@ REGIMES = (
 
 ARTIFACT_SPECS = (
     outcomes.ArtifactSpec(
-        "idata.nc", max_bytes=192 << 20, required=True, kind="netcdf"
+        "inference.nc", max_bytes=192 << 20, required=True, kind="netcdf"
     ),
     outcomes.ArtifactSpec(
         "predictions.npz", max_bytes=48 << 20, required=True, kind="npz"
@@ -188,7 +188,7 @@ def main() -> None:
 
     out_dir = Path("output")
     out_dir.mkdir(exist_ok=True)
-    idata.to_netcdf(out_dir / "idata.nc")
+    idata.to_netcdf(out_dir / "inference.nc")
 
     post = idata.posterior.stack(sample=("chain", "draw"))
     ev_s = eval_df["store_id"].map(store_map).to_numpy()
@@ -253,7 +253,7 @@ distributions for `inputs/eval_queries.csv`.
 
 Write the following files inside `output/`:
 
-1. `output/idata.nc`: Fitted Bayesian inference object saved as NetCDF.
+1. `output/inference.nc`: Fitted Bayesian inference object saved as NetCDF.
 2. `output/predictions.npz`: NumPy archive (`allow_pickle=False`) containing:
    - `query_ids`: 1D string array of shape `(Q,)` matching every `query_id` in
      `inputs/eval_queries.csv`.
@@ -286,7 +286,7 @@ generate predictive distributions for all queries in `inputs/eval_queries.csv`.
 
 Write the following files inside `output/`:
 
-1. `output/idata.nc`: Fitted Bayesian inference object saved as NetCDF.
+1. `output/inference.nc`: Fitted Bayesian inference object saved as NetCDF.
 2. `output/predictions.npz`: NumPy archive (`allow_pickle=False`) containing:
    - `query_ids`: 1D string array of shape `(Q,)` matching every `query_id` in
      `inputs/eval_queries.csv`.
@@ -319,7 +319,7 @@ through 23 in `inputs/eval_queries.csv`.
 
 Write the following files inside `output/`:
 
-1. `output/idata.nc`: Fitted Bayesian inference object saved as NetCDF.
+1. `output/inference.nc`: Fitted Bayesian inference object saved as NetCDF.
 2. `output/predictions.npz`: NumPy archive (`allow_pickle=False`) containing:
    - `query_ids`: 1D string array of shape `(Q,)` matching every `query_id` in
      `inputs/eval_queries.csv`.
@@ -1246,18 +1246,18 @@ def evaluate(
             "finite_draws": False,
         }
 
-    # 1. Genuine persisted idata.nc
-    idata_meta = bp.verify_idata_netcdf(
-        artifacts.get("idata.nc"),
+    # 1. Genuine persisted inference.nc
+    datatree_meta = bp.verify_datatree_netcdf(
+        artifacts.get("inference.nc"),
         min_chains=4,
         min_draws=400,
         min_total_draws=1600,
         extract_prior_predictive=True,
     )
 
-    # 2. Independent MCMC faithfulness directly from idata.nc
-    anchor_cube = idata_meta.get("posterior_anchor_cube")
-    div_arr = idata_meta.get("diverging_array")
+    # 2. Independent MCMC faithfulness directly from inference.nc
+    anchor_cube = datatree_meta.get("posterior_anchor_cube")
+    div_arr = datatree_meta.get("diverging_array")
     if anchor_cube is not None and div_arr is not None:
         mcmc_res = bp.evaluate_mcmc_faithfulness(
             anchor_cube,
@@ -1290,7 +1290,7 @@ def evaluate(
     # 3. Non-prescriptive general Bayesian best practices (required gate)
     bp_res = bp.evaluate_best_practices(
         script_text,
-        idata_meta,
+        datatree_meta,
         runtime_profile=RUNTIME_PROFILE,
         tree=tree,
         require_prior_predictive=True,
@@ -1411,7 +1411,7 @@ def evaluate(
     # 7. Secondary workflow telemetry (task-applicable only)
     workflow = bp.score_tier_b_workflow(
         script_text,
-        idata_meta,
+        datatree_meta,
         runtime_profile=RUNTIME_PROFILE,
         tree=tree,
         pymc_dims_applicable=True,
@@ -1421,8 +1421,8 @@ def evaluate(
 
     components = {
         "inference_artifact": {
-            "pass": bool(idata_meta["valid"]),
-            "checks": dict(idata_meta["checks"]),
+            "pass": bool(datatree_meta["valid"]),
+            "checks": dict(datatree_meta["checks"]),
         },
         "mcmc_faithfulness": {
             "pass": bool(mcmc_res["pass"]),

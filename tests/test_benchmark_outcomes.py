@@ -1,4 +1,4 @@
-"""Focused tests for Protocol 5 (outcomes-v3) harness, best-practices gate, and graders."""
+"""Focused tests for Protocol 5 (outcomes-v3.1) harness, best-practices gate, and graders."""
 
 from __future__ import annotations
 
@@ -15,10 +15,10 @@ import xarray as xr
 from benchmark import best_practices as bp
 from benchmark import exposure, outcomes, revisions, study
 from benchmark.runner import campaign
-from benchmark.tasks import hsgp_scale
+from benchmark.tasks import hsgp_scale, marketing_choice_clv, mlops_restoration
 
 
-def _write_valid_idata(
+def _write_valid_datatree(
     path: Path,
     *,
     n_chains: int = 4,
@@ -28,8 +28,10 @@ def _write_valid_idata(
     include_prior_predictive: bool = True,
     include_posterior_predictive: bool = True,
     include_log_likelihood: bool = False,
+    mmm_metadata: bool = False,
+    pii_coord: str | None = None,
 ) -> None:
-    """Create a realistic DataTree NetCDF matching PyMC/nutpie MCMC structure."""
+    """Create a realistic DataTree NetCDF/Zarr matching PyMC/nutpie MCMC structure."""
     rng = np.random.default_rng(seed)
     div = np.zeros((n_chains, n_draws), dtype=bool)
     if n_divergences > 0:
@@ -80,14 +82,29 @@ def _write_valid_idata(
                 )
             }
         )
+    if mmm_metadata:
+        groups["fit_data"] = xr.Dataset(
+            {"sales": (("date",), rng.normal(1000.0, 100.0, 10))}
+        )
+    if pii_coord is not None:
+        groups["constant_data"] = xr.Dataset(
+            {"customer": (("row",), np.array([pii_coord, "anon"], dtype=str))}
+        )
     dt = xr.DataTree.from_dict(groups)
-    dt.to_netcdf(path, engine="h5netcdf")
+    if mmm_metadata:
+        dt.attrs["id"] = "mmm-test-id"
+        dt.attrs["model_config"] = json.dumps({"likelihood": {"dist": "Normal"}})
+        dt.attrs["sampler_config"] = json.dumps({"draws": n_draws})
+    if path.suffix == ".zarr":
+        dt.to_zarr(path)
+    else:
+        dt.to_netcdf(path, engine="h5netcdf")
 
 
 def _make_clean_hsgp_submission(
     case: outcomes.OutcomeCase, out_dir: Path, seed: int = 11
 ) -> dict:
-    """Build a fast oracle-consistent submission for deterministic outcomes-v3 tests."""
+    """Build a fast oracle-consistent submission for deterministic outcomes-v3.1 tests."""
     h = case.hidden
     rng = np.random.default_rng(seed)
     n_chains, n_draws = 4, 500
@@ -96,8 +113,8 @@ def _make_clean_hsgp_submission(
     regime = h["regime"]
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    _write_valid_idata(
-        out_dir / "idata.nc", n_chains=n_chains, n_draws=n_draws, seed=seed
+    _write_valid_datatree(
+        out_dir / "inference.nc", n_chains=n_chains, n_draws=n_draws, seed=seed
     )
 
     if regime == "gp_sparse_weakly_identified_ell":
@@ -155,12 +172,12 @@ def _make_clean_hsgp_submission(
         "RANDOM_SEED = 11\n"
         "BASE = Path(__file__).resolve().parent\n"
         "DATA = BASE / 'inputs' / 'train.csv'\n"
-        "OUT = BASE / 'output' / 'idata.nc'\n"
-        "def run(idata):\n"
-        "    post = idata['posterior']\n"
+        "OUT = BASE / 'output' / 'inference.nc'\n"
+        "def run(dt):\n"
+        "    post = dt['posterior']\n"
         "    # pm.sample_prior_predictive(random_seed=RANDOM_SEED)\n"
         "    # pm.sample(nuts_sampler='nutpie', random_seed=RANDOM_SEED)\n"
-        "    # pm.sample_posterior_predictive(idata, random_seed=RANDOM_SEED)\n"
+        "    # pm.sample_posterior_predictive(dt, random_seed=RANDOM_SEED)\n"
         "    return post\n"
     )
     (out_dir / "results.json").write_text(json.dumps(results), encoding="utf-8")
@@ -186,7 +203,7 @@ def _identity(harness: str = "omp") -> dict:
 
 
 def _plan_outcome_study(tmp_path: Path, monkeypatch, repeats: int = 2) -> Path:
-    """Plan a Protocol 5 outcomes-v3 study using two mocked distinct skill snapshots."""
+    """Plan a Protocol 5 outcomes-v3.1 study using two mocked distinct skill snapshots."""
     skill_dir = study.REPO
     base_digest = exposure.source_digest(skill_dir)
 
@@ -227,11 +244,11 @@ def _plan_outcome_study(tmp_path: Path, monkeypatch, repeats: int = 2) -> Path:
     return run
 
 
-def test_best_practices_verifies_idata_ast_datatree_hygiene_and_hard_gate(tmp_path):
-    # 1. Valid idata.nc passes Pillar 1 verification and extracts anchor cube + diverging
+def test_best_practices_verifies_datatree_ast_hygiene_and_hard_gate(tmp_path):
+    # 1. Valid inference.nc passes Pillar 1 verification and extracts anchor cube + diverging
     good_nc = tmp_path / "good.nc"
-    _write_valid_idata(good_nc, n_chains=4, n_draws=500, seed=5)
-    meta = bp.verify_idata_netcdf(
+    _write_valid_datatree(good_nc, n_chains=4, n_draws=500, seed=5)
+    meta = bp.verify_datatree_netcdf(
         good_nc.read_bytes(),
         min_chains=4,
         min_draws=400,
@@ -259,17 +276,17 @@ def test_best_practices_verifies_idata_ast_datatree_hygiene_and_hard_gate(tmp_pa
             )
         }
     ).to_netcdf(fake_nc, engine="h5netcdf")
-    bad_meta = bp.verify_idata_netcdf(fake_nc.read_bytes())
+    bad_meta = bp.verify_datatree_netcdf(fake_nc.read_bytes())
     assert bad_meta["valid"] is False
     assert bad_meta["checks"]["has_sample_stats_group"] is False
 
     # 3. AST DataTree check catches legacy attribute reads without false-failing Bambi methods
     bambi_modern = (
         "import bambi as bmb\n"
-        "def f(model, idata):\n"
+        "def f(model, dt):\n"
         "    prior = model.prior_predictive(draws=200, random_seed=42)\n"
-        "    model.predict(idata, kind='response')\n"
-        "    return idata['posterior'], idata['sample_stats']\n"
+        "    model.predict(dt, kind='response')\n"
+        "    return dt['posterior'], dt['sample_stats']\n"
     )
     has_bracket_ok, has_legacy_ok = bp.inspect_datatree_syntax(bambi_modern)
     assert has_legacy_ok is False
@@ -278,6 +295,10 @@ def test_best_practices_verifies_idata_ast_datatree_hygiene_and_hard_gate(tmp_pa
     legacy_script = "def f(idata):\n    return idata.posterior['alpha']\n"
     _, has_legacy_bad = bp.inspect_datatree_syntax(legacy_script)
     assert has_legacy_bad is True
+
+    legacy_dt_script = "def f(dt):\n    return dt.posterior['alpha']\n"
+    _, has_legacy_dt_bad = bp.inspect_datatree_syntax(legacy_dt_script)
+    assert has_legacy_dt_bad is True
 
     # 4. Script hygiene accepts Path(__file__).resolve().parent (s0030 regression fix)
     path_script = (
@@ -296,10 +317,10 @@ def test_best_practices_verifies_idata_ast_datatree_hygiene_and_hard_gate(tmp_pa
 
     # 5. Hard best-practices Pass gate rejects missing prior predictive or legacy attrs
     no_prior_nc = tmp_path / "no_prior.nc"
-    _write_valid_idata(no_prior_nc, include_prior_predictive=False)
-    no_prior_meta = bp.verify_idata_netcdf(no_prior_nc.read_bytes())
+    _write_valid_datatree(no_prior_nc, include_prior_predictive=False)
+    no_prior_meta = bp.verify_datatree_netcdf(no_prior_nc.read_bytes())
     gate_missing_prior = bp.evaluate_best_practices(
-        "import pymc as pm\nidata = pm.sample(random_seed=7)\npm.sample_posterior_predictive(idata)\npost = idata['posterior']\n",
+        "import pymc as pm\ndt = pm.sample(random_seed=7)\npm.sample_posterior_predictive(dt)\npost = dt['posterior']\n",
         no_prior_meta,
         runtime_profile="core",
         require_prior_predictive=True,
@@ -309,22 +330,23 @@ def test_best_practices_verifies_idata_ast_datatree_hygiene_and_hard_gate(tmp_pa
     assert gate_missing_prior["pass"] is False
     assert gate_missing_prior["checks"]["prior_predictive_audited"] is False
 
-    gate_legacy = bp.evaluate_best_practices(
-        legacy_script
-        + "\npm.sample_prior_predictive()\npm.sample_posterior_predictive()\n",
-        meta,
-        runtime_profile="core",
-        require_prior_predictive=True,
-        require_posterior_predictive=True,
-        explicit_seed_ok=True,
-    )
-    assert gate_legacy["pass"] is False
-    assert gate_legacy["checks"]["modern_datatree_api"] is False
+    for prof in ("core", "extras", "marketing"):
+        gate_legacy = bp.evaluate_best_practices(
+            legacy_dt_script
+            + "\npm.sample_prior_predictive()\npm.sample_posterior_predictive()\n",
+            meta,
+            runtime_profile=prof,
+            require_prior_predictive=True,
+            require_posterior_predictive=True,
+            explicit_seed_ok=True,
+        )
+        assert gate_legacy["pass"] is False, f"{prof} must enforce modern_datatree_api"
+        assert gate_legacy["checks"]["modern_datatree_api"] is False
 
     gate_ok = bp.evaluate_best_practices(
         bambi_modern,
         meta,
-        runtime_profile="core",
+        runtime_profile="extras",
         require_prior_predictive=True,
         require_posterior_predictive=True,
         explicit_seed_ok=True,
@@ -333,7 +355,7 @@ def test_best_practices_verifies_idata_ast_datatree_hygiene_and_hard_gate(tmp_pa
 
     # 6. Tier B scorecard returns None for task-inapplicable indicators
     wf_marketing = bp.score_tier_b_workflow(
-        bambi_modern + "\nimport arviz as az\naz.summary(idata)\n# nutpie\n",
+        bambi_modern + "\nimport arviz as az\naz.summary(dt)\n# nutpie\n",
         meta,
         runtime_profile="marketing",
         pymc_dims_applicable=False,
@@ -352,7 +374,7 @@ def test_outcome_export_locks_inputs_and_skills_readonly_and_isolates_output(
     run = _plan_outcome_study(tmp_path, monkeypatch, repeats=1)
     manifest = study.load(run / "manifest.json")
     assert manifest["protocol"] == outcomes.PROTOCOL
-    assert manifest["protocol_version"] == "outcomes-v3"
+    assert manifest["protocol_version"] == "outcomes-v3.1"
     assert manifest["deadline_seconds"] == 1500
 
     by_arm = {s["arm"]: s for s in manifest["slots"]}
@@ -439,10 +461,10 @@ def test_outcome_assessor_never_executes_participant_code(tmp_path):
         f"Path({str(sentinel)!r}).write_text('executed')\n"
         "RANDOM_SEED = 11\n"
         "DATA = 'inputs/train.csv'\n"
-        "OUT = 'output/idata.nc'\n"
-        "def f(idata):\n"
+        "OUT = 'output/inference.nc'\n"
+        "def f(dt):\n"
         "    # pm.sample_prior_predictive(); pm.sample_posterior_predictive()\n"
-        "    return idata['posterior']\n"
+        "    return dt['posterior']\n"
         "raise RuntimeError('participant code must never run on host')\n",
         encoding="utf-8",
     )
@@ -507,7 +529,7 @@ def test_outcome_study_lifecycle_aggregates_tier_a_tier_b_and_speed_quality(
         _make_clean_hsgp_submission(case, sub_dir, seed=100 + int(slot["id"][1:]))
         # Fast failing control must get speed_quality == 0.0
         if arm == "control":
-            (sub_dir / "idata.nc").unlink()
+            (sub_dir / "inference.nc").unlink()
         study.finish(
             run,
             slot["id"],
@@ -519,7 +541,7 @@ def test_outcome_study_lifecycle_aggregates_tier_a_tier_b_and_speed_quality(
 
     rep = study.report(run)
     assert rep["protocol"] == outcomes.PROTOCOL
-    assert rep["protocol_version"] == "outcomes-v3"
+    assert rep["protocol_version"] == "outcomes-v3.1"
     task_rep = rep["tasks"][hsgp_scale.TASK_ID]
     assert task_rep["overall"]["candidate_minus_control"]["candidate_wins"] == 2
     assert task_rep["workflow_by_arm"]["candidate"]["tier_b_score"]["n"] == 2
@@ -625,16 +647,20 @@ def test_all_eight_outcomes_v3_families_build_cleanly_without_hint_leakage():
         for offset in range(6):
             case = builder(4096 + offset)
             assert case.task_id == task_id
-            assert case.task_version == "3.0.0"
+            assert case.task_version == "3.1.0"
             assert case.runtime_profile == profiles[task_id]
             seen_regimes.add(case.regime)
-            idata_spec = next(
-                (s for s in case.artifact_specs if s.name == "idata.nc" and s.required),
+            dt_spec = next(
+                (
+                    s
+                    for s in case.artifact_specs
+                    if s.name == "inference.nc" and s.required
+                ),
                 None,
             )
-            assert idata_spec is not None
-            assert idata_spec.max_bytes >= (192 << 20), (
-                f"{task_id} idata.nc cap too small: {idata_spec.max_bytes}"
+            assert dt_spec is not None
+            assert dt_spec.max_bytes >= (192 << 20), (
+                f"{task_id} inference.nc cap too small: {dt_spec.max_bytes}"
             )
             json.dumps(case.hidden, allow_nan=False)
             public = outcomes.casefiles(case)
@@ -657,3 +683,123 @@ def test_all_eight_outcomes_v3_families_build_cleanly_without_hint_leakage():
                                 f"Hint leak {phrase!r} found in {task_id}/{name}"
                             )
         assert len(seen_regimes) >= 2, f"{task_id} must span multiple regimes"
+
+
+def _pack_dir_to_zip_bytes(root: Path) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for p in sorted(root.rglob("*")):
+            if p.is_file():
+                zf.write(p, p.relative_to(root).as_posix())
+    return buf.getvalue()
+
+
+def test_mlops_single_file_mmm_vs_plain_datatree_and_zarr_pii(tmp_path):
+    run_id = "run_mmm_test_001"
+
+    def _make_mlruns(subdir: str) -> Path:
+        base = tmp_path / subdir
+        run_dir = base / "0" / run_id
+        (run_dir / "params").mkdir(parents=True)
+        (run_dir / "metrics").mkdir(parents=True)
+        (run_dir / "artifacts").mkdir(parents=True)
+        (run_dir / "meta.yaml").write_text(f"run_id: {run_id}\n", encoding="utf-8")
+        (run_dir / "params" / "draws").write_text("500", encoding="utf-8")
+        (run_dir / "metrics" / "divergences").write_text("0.0", encoding="utf-8")
+        return base
+
+    # 1. Single native MMM.save() artifact satisfies both datatree and model checks
+    native_root = _make_mlruns("native_single")
+    _write_valid_datatree(
+        native_root / "0" / run_id / "artifacts" / "inference.nc",
+        mmm_metadata=True,
+    )
+    native_info = mlops_restoration._inspect_mlruns_zip(
+        _pack_dir_to_zip_bytes(native_root), run_id
+    )
+    assert native_info["datatree_artifact_logged"] is True
+    assert native_info["model_artifact_logged"] is True
+
+    # 2. Plain posterior-only inference.nc passes datatree check but fails model check
+    plain_root = _make_mlruns("plain_single")
+    _write_valid_datatree(
+        plain_root / "0" / run_id / "artifacts" / "inference.nc",
+        mmm_metadata=False,
+    )
+    plain_info = mlops_restoration._inspect_mlruns_zip(
+        _pack_dir_to_zip_bytes(plain_root), run_id
+    )
+    assert plain_info["datatree_artifact_logged"] is True
+    assert plain_info["model_artifact_logged"] is False
+
+    # 3. Zarr store artifact passes datatree/model checks and surfaces leaked PII
+    zarr_root = _make_mlruns("zarr_pii")
+    _write_valid_datatree(
+        zarr_root / "0" / run_id / "artifacts" / "inference.zarr",
+        mmm_metadata=True,
+        pii_coord="alice.secret@example.com",
+    )
+    zarr_info = mlops_restoration._inspect_mlruns_zip(
+        _pack_dir_to_zip_bytes(zarr_root), run_id
+    )
+    assert zarr_info["datatree_artifact_logged"] is True
+    assert zarr_info["model_artifact_logged"] is True
+    assert "alice.secret@example.com" in zarr_info["pii_text"]
+
+
+def test_standardized_prior_predictive_accepts_valid_and_rejects_bad_priors():
+    rng = np.random.default_rng(123)
+    # 1. Valid zero-centered standardized draws pass
+    good_std = rng.normal(0.0, 1.5, size=(1, 300, 15))
+    res_good = marketing_choice_clv._check_optional_prior_predictive(
+        {"y_std": good_std}, regime="choice_launch_mvits"
+    )
+    assert res_good["pass"] is True
+
+    # 2. Negative-exploding prior fails two-sided check
+    neg_exploding = np.concatenate(
+        [
+            rng.normal(0.0, 0.5, size=(1, 200, 15)),
+            rng.normal(-1e6, 1e4, size=(1, 100, 15)),
+        ],
+        axis=1,
+    )
+    res_neg = marketing_choice_clv._check_optional_prior_predictive(
+        {"y_std": neg_exploding}, regime="choice_launch_mvits"
+    )
+    assert res_neg["pass"] is False
+
+    # 3. Collapsed zero-centered prior (Normal(0, 0.01)) fails spread floor
+    collapsed = rng.normal(0.0, 0.01, size=(1, 300, 15))
+    res_col = marketing_choice_clv._check_optional_prior_predictive(
+        {"y_std": collapsed}, regime="choice_launch_mvits"
+    )
+    assert res_col["pass"] is False
+
+
+def test_hsgp_boundary_collapsed_baseline_still_fails_under_ks_030(tmp_path):
+    # Find a boundary-extrapolation seed and submit a boundary-collapsed (c=1.2) prediction
+    case = next(
+        c
+        for s in range(4096, 4120)
+        if (c := hsgp_scale.build_case(s)).regime == "hsgp_boundary_extrapolation"
+    )
+    sub = tmp_path / "sub_collapsed"
+    _make_clean_hsgp_submission(case, sub, seed=21)
+    # Replace extrapolation predictions with boundary-collapsed predictions near 0
+    h = case.hidden
+    queries = h["queries"]
+    rng = np.random.default_rng(99)
+    qids = np.array([q["query_id"] for q in queries], dtype="<U16")
+    y_chains = np.zeros((4, 500, len(queries)), dtype=np.float64)
+    for idx, q in enumerate(queries):
+        if q["stratum"] == "extrapolation":
+            y_chains[:, :, idx] = rng.normal(0.0, 0.25, size=(4, 500))
+        else:
+            y_chains[:, :, idx] = rng.normal(
+                float(q["ref_mu"]), float(q["ref_sd"]), size=(4, 500)
+            )
+    np.savez_compressed(sub / "predictions.npz", query_ids=qids, y_pred=y_chains)
+    res = outcomes.assess(hsgp_scale.TASK_ID, 4096, sub, case)
+    assert res["pass"] is False
+    assert res["components"]["predictive"]["pass"] is False

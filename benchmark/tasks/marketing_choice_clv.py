@@ -1,4 +1,4 @@
-"""Protocol 5 (outcomes-v3) task family: product launch demand transfer and customer lifetime value.
+"""Protocol 5 (outcomes-v3.1) task family: product launch demand transfer and customer lifetime value.
 
 Tests Bayesian marketing modeling and decision quality across two regimes:
   - choice_launch_mvits: 80-week multi-SKU launch panel (60 pre-launch weeks,
@@ -27,7 +27,7 @@ from .. import best_practices as bp
 from .. import outcomes
 
 TASK_ID = "marketing-choice-clv"
-TASK_VERSION = "3.0.0"
+TASK_VERSION = "3.1.0"
 RUNTIME_PROFILE = "marketing"
 ASSESSOR_MODULE = "benchmark.tasks.marketing_choice_clv"
 
@@ -40,7 +40,7 @@ EXISTING_SKUS = ("sku_a", "sku_b", "sku_c")
 
 ARTIFACT_SPECS = (
     outcomes.ArtifactSpec(
-        "idata.nc", max_bytes=192 << 20, required=True, kind="netcdf"
+        "inference.nc", max_bytes=192 << 20, required=True, kind="netcdf"
     ),
     outcomes.ArtifactSpec(
         "predictions.npz", max_bytes=48 << 20, required=True, kind="npz"
@@ -110,7 +110,7 @@ the query table in `inputs/eval_queries.csv`, the decision policy in
 
 ## Required Deliverables (write all files inside `output/`)
 
-1. `output/idata.nc`:
+1. `output/inference.nc`:
    - Persisted NetCDF inference data from your fitted Bayesian model.
 
 2. `output/predictions.npz` (standard NumPy `.npz`, readable with
@@ -193,7 +193,7 @@ in `inputs/decision_policy.json`, and `inputs/DATA_DICTIONARY.md`:
 
 ## Required Deliverables (write all files inside `output/`)
 
-1. `output/idata.nc`:
+1. `output/inference.nc`:
    - Persisted NetCDF inference data from your fitted Bayesian model.
 
 2. `output/predictions.npz` (standard NumPy `.npz`, readable with
@@ -757,15 +757,21 @@ def _check_optional_prior_predictive(
     *,
     regime: str,
 ) -> dict[str, Any]:
-    """Verify prior_predictive plausibility when persisted in output/idata.nc."""
+    """Verify prior_predictive plausibility when persisted in output/inference.nc."""
     if not prior_arrays:
         return {
             "pass": True,
-            "checks": {"prior_predictive_in_idata": False},
+            "checks": {"prior_predictive_in_datatree": False},
             "metrics": {},
         }
 
-    arr = next(iter(prior_arrays.values()))
+    _, arr = bp.select_prior_predictive_outcome(prior_arrays)
+    if arr is None:
+        return {
+            "pass": True,
+            "checks": {"prior_predictive_in_datatree": False},
+            "metrics": {},
+        }
     if regime == "choice_launch_mvits":
         nat = bp.check_prior_predictive_bounds(
             arr,
@@ -786,7 +792,21 @@ def _check_optional_prior_predictive(
             min_draws=100,
             max_extreme_frac=0.30,
         )
-        return scaled if scaled["pass"] else nat
+        if scaled["pass"]:
+            return scaled
+        # Zero-centered standardized scale (two-sided bounds + non-collapsed spread)
+        std_res = bp.check_standardized_prior_predictive_bounds(
+            arr,
+            center_tol=2.0,
+            lower_q05=-15.0,
+            upper_q95=15.0,
+            extreme_bound=50.0,
+            min_spread=0.15,
+            min_sd=0.05,
+            min_draws=100,
+            max_extreme_frac=0.30,
+        )
+        return std_res if std_res["pass"] else nat
 
     return bp.check_prior_predictive_bounds(
         arr,
@@ -841,8 +861,8 @@ def _parse_common_artifacts(
                         flat_y = reshaped
                         pred_valid = True
 
-    idata_meta = bp.verify_idata_netcdf(
-        artifacts.get("idata.nc"),
+    datatree_meta = bp.verify_datatree_netcdf(
+        artifacts.get("inference.nc"),
         min_chains=4,
         min_draws=400,
         min_total_draws=1600,
@@ -851,7 +871,7 @@ def _parse_common_artifacts(
 
     best_practices_comp = bp.evaluate_best_practices(
         script_text,
-        idata_meta,
+        datatree_meta,
         runtime_profile=RUNTIME_PROFILE,
         tree=script_tree,
         require_prior_predictive=True,
@@ -859,17 +879,17 @@ def _parse_common_artifacts(
         explicit_seed_ok=hygiene_checks["explicit_seed"],
     )
     prior_scale_comp = _check_optional_prior_predictive(
-        idata_meta.get("prior_predictive_arrays", {}),
+        datatree_meta.get("prior_predictive_arrays", {}),
         regime=regime,
     )
-    if idata_meta.get("prior_predictive_arrays"):
+    if datatree_meta.get("prior_predictive_arrays"):
         best_practices_comp["checks"]["prior_predictive_plausible"] = bool(
             prior_scale_comp["pass"]
         )
         best_practices_comp["pass"] = all(best_practices_comp["checks"].values())
 
-    anchor_cube = idata_meta.get("posterior_anchor_cube")
-    div_arr = idata_meta.get("diverging_array")
+    anchor_cube = datatree_meta.get("posterior_anchor_cube")
+    div_arr = datatree_meta.get("diverging_array")
     if anchor_cube is not None and div_arr is not None:
         mcmc_comp = bp.evaluate_mcmc_faithfulness(
             anchor_cube,
@@ -889,7 +909,7 @@ def _parse_common_artifacts(
 
     workflow = bp.score_tier_b_workflow(
         script_text,
-        idata_meta,
+        datatree_meta,
         runtime_profile=RUNTIME_PROFILE,
         tree=script_tree,
         pymc_dims_applicable=False,
@@ -901,7 +921,7 @@ def _parse_common_artifacts(
         "all_required_present": all_present,
         "npz_valid": pred_valid,
         "results_json_valid": results_ok,
-        "idata_valid": bool(idata_meta["valid"]),
+        "datatree_valid": bool(datatree_meta["valid"]),
         **hygiene_checks,
     }
 
@@ -1059,7 +1079,7 @@ def _evaluate_choice_launch(
     inc_comp = {"pass": all(inc_checks.values()), "checks": inc_checks}
 
     components = {
-        "artifacts_and_idata": common["artifacts_comp"],
+        "artifacts_and_datatree": common["artifacts_comp"],
         "best_practices": common["best_practices_comp"],
         "mcmc_faithfulness": common["mcmc_comp"],
         "counterfactual_predictions": cf_comp,
@@ -1247,7 +1267,7 @@ def _evaluate_clv_rfm(
     dec_comp = {"pass": all(dec_checks.values()), "checks": dec_checks}
 
     components = {
-        "artifacts_and_idata": common["artifacts_comp"],
+        "artifacts_and_datatree": common["artifacts_comp"],
         "best_practices": common["best_practices_comp"],
         "mcmc_faithfulness": common["mcmc_comp"],
         "clv_holdout_accuracy": acc_comp,

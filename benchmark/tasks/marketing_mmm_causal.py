@@ -1,4 +1,4 @@
-"""Protocol 5 (outcomes-v3) task family: multi-region MMM, causal attribution, lift tests, and budget optimization.
+"""Protocol 5 (outcomes-v3.1) task family: multi-region MMM, causal attribution, lift tests, and budget optimization.
 
 Tests Bayesian marketing mix modeling, causal identification, experimental lift
 calibration, holdout forecasting, and risk-adjusted weekly budget allocation
@@ -30,7 +30,7 @@ from .. import best_practices as bp
 from .. import outcomes
 
 TASK_ID = "marketing-mmm-causal"
-TASK_VERSION = "3.0.0"
+TASK_VERSION = "3.1.0"
 RUNTIME_PROFILE = "marketing"
 ASSESSOR_MODULE = "benchmark.tasks.marketing_mmm_causal"
 
@@ -46,7 +46,7 @@ NON_MEDIA_COLS = ("macro_demand", "brand_awareness", "promo_discount_trigger")
 
 ARTIFACT_SPECS = (
     outcomes.ArtifactSpec(
-        "idata.nc", max_bytes=192 << 20, required=True, kind="netcdf"
+        "inference.nc", max_bytes=192 << 20, required=True, kind="netcdf"
     ),
     outcomes.ArtifactSpec(
         "predictions.npz", max_bytes=48 << 20, required=True, kind="npz"
@@ -153,7 +153,7 @@ and `inputs/DATA_DICTIONARY.md`:
 
 ## Required Deliverables (write all files inside `output/`)
 
-1. `output/idata.nc`:
+1. `output/inference.nc`:
    - Persisted NetCDF inference data from your fitted Bayesian model.
 
 2. `output/predictions.npz` (standard NumPy `.npz`, readable with
@@ -784,16 +784,16 @@ def _extract_budget_map(raw_budget: Any) -> dict[str, float] | None:
 def _check_optional_prior_predictive(
     prior_arrays: dict[str, np.ndarray],
 ) -> dict[str, Any]:
-    """Verify prior_predictive plausibility when persisted in output/idata.nc.
+    """Verify prior_predictive plausibility when persisted in output/inference.nc.
 
-    Accepts either natural-scale sales draws (~50..5000) or PyMC-Marketing's
-    internal max-abs scaled target draws (~0.05..20) unless the variable name
-    explicitly denotes original scale.
+    Accepts natural-scale sales draws (~50..5000), PyMC-Marketing's internal
+    max-abs scaled target draws (~0.05..20), or zero-centered standardized
+    target draws unless the variable name explicitly denotes original scale.
     """
     if not prior_arrays:
         return {
             "pass": True,
-            "checks": {"prior_predictive_in_idata": False},
+            "checks": {"prior_predictive_in_datatree": False},
             "metrics": {},
         }
 
@@ -809,7 +809,13 @@ def _check_optional_prior_predictive(
             )
             return res
 
-    arr = next(iter(prior_arrays.values()))
+    _, arr = bp.select_prior_predictive_outcome(prior_arrays)
+    if arr is None:
+        return {
+            "pass": True,
+            "checks": {"prior_predictive_in_datatree": False},
+            "metrics": {},
+        }
     nat = bp.check_prior_predictive_bounds(
         arr,
         lower_plausible=50.0,
@@ -828,7 +834,20 @@ def _check_optional_prior_predictive(
         min_draws=100,
         max_extreme_frac=0.30,
     )
-    return scaled if scaled["pass"] else nat
+    if scaled["pass"]:
+        return scaled
+    std_res = bp.check_standardized_prior_predictive_bounds(
+        arr,
+        center_tol=2.0,
+        lower_q05=-15.0,
+        upper_q95=15.0,
+        extreme_bound=50.0,
+        min_spread=0.15,
+        min_sd=0.05,
+        min_draws=100,
+        max_extreme_frac=0.30,
+    )
+    return std_res if std_res["pass"] else nat
 
 
 def evaluate(
@@ -880,8 +899,8 @@ def evaluate(
                         flat_y = reshaped
                         pred_valid = True
 
-    idata_meta = bp.verify_idata_netcdf(
-        artifacts.get("idata.nc"),
+    datatree_meta = bp.verify_datatree_netcdf(
+        artifacts.get("inference.nc"),
         min_chains=4,
         min_draws=400,
         min_total_draws=1600,
@@ -890,7 +909,7 @@ def evaluate(
 
     best_practices_comp = bp.evaluate_best_practices(
         script_text,
-        idata_meta,
+        datatree_meta,
         runtime_profile=RUNTIME_PROFILE,
         tree=script_tree,
         require_prior_predictive=True,
@@ -899,9 +918,9 @@ def evaluate(
     )
 
     prior_scale_comp = _check_optional_prior_predictive(
-        idata_meta.get("prior_predictive_arrays", {})
+        datatree_meta.get("prior_predictive_arrays", {})
     )
-    if idata_meta.get("prior_predictive_arrays"):
+    if datatree_meta.get("prior_predictive_arrays"):
         best_practices_comp["checks"]["prior_predictive_plausible"] = bool(
             prior_scale_comp["pass"]
         )
@@ -909,7 +928,7 @@ def evaluate(
 
     workflow = bp.score_tier_b_workflow(
         script_text,
-        idata_meta,
+        datatree_meta,
         runtime_profile=RUNTIME_PROFILE,
         tree=script_tree,
         pymc_dims_applicable=False,
@@ -921,7 +940,7 @@ def evaluate(
         "all_required_present": all_present,
         "npz_valid": pred_valid,
         "results_json_valid": results_ok,
-        "idata_valid": bool(idata_meta["valid"]),
+        "datatree_valid": bool(datatree_meta["valid"]),
         **hygiene_checks,
     }
     artifacts_comp = {
@@ -929,9 +948,9 @@ def evaluate(
         "checks": artifacts_checks,
     }
 
-    # Independent MCMC faithfulness directly from output/idata.nc
-    anchor_cube = idata_meta.get("posterior_anchor_cube")
-    div_arr = idata_meta.get("diverging_array")
+    # Independent MCMC faithfulness directly from output/inference.nc
+    anchor_cube = datatree_meta.get("posterior_anchor_cube")
+    div_arr = datatree_meta.get("diverging_array")
     if anchor_cube is not None and div_arr is not None:
         mcmc_comp = bp.evaluate_mcmc_faithfulness(
             anchor_cube,
@@ -1107,7 +1126,7 @@ def evaluate(
     }
 
     components = {
-        "artifacts_and_idata": artifacts_comp,
+        "artifacts_and_datatree": artifacts_comp,
         "best_practices": best_practices_comp,
         "mcmc_faithfulness": mcmc_comp,
         "holdout_forecast": forecast_comp,

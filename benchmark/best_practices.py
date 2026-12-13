@@ -1,8 +1,8 @@
-"""Shared best-practices evaluation helpers for outcomes-v3.
+"""Shared best-practices evaluation helpers for outcomes-v3.1.
 
 Hard Pass gate (all required):
   - Scientific / predictive / causal accuracy on non-forgiving DGPs
-  - Genuine persisted output/idata.nc MCMC inference (posterior + sample_stats,
+  - Genuine persisted output/inference.nc MCMC inference (posterior + sample_stats,
     >= 4 chains, >= 400 draws/chain, >= 1600 total draws, finite non-degenerate)
   - Independent MCMC faithfulness on <= 25 decision-critical estimands
     (0 divergences, rank R-hat <= 1.015, bulk ESS >= 400, tail ESS >= 300,
@@ -189,14 +189,14 @@ def check_script_hygiene(
     return checks, text, tree
 
 
-def _open_datatree_from_bytes(idata_bytes: bytes):
+def _open_datatree_from_bytes(datatree_bytes: bytes):
     """Write NetCDF bytes to a temporary file inside cwd and load via xarray.open_datatree."""
     import xarray as xr
 
     tmp = tempfile.NamedTemporaryFile(suffix=".nc", delete=False)
     tmp_path = Path(tmp.name)
     try:
-        tmp.write(idata_bytes)
+        tmp.write(datatree_bytes)
         tmp.close()
         dt = None
         last_err: Exception | None = None
@@ -209,14 +209,14 @@ def _open_datatree_from_bytes(idata_bytes: bytes):
             except Exception as exc:
                 last_err = exc
         if dt is None:
-            raise RuntimeError(f"failed to open idata.nc: {last_err}")
+            raise RuntimeError(f"failed to open inference.nc: {last_err}")
         return dt
     finally:
         tmp_path.unlink(missing_ok=True)
 
 
-def verify_idata_netcdf(
-    idata_bytes: bytes | None,
+def verify_datatree_netcdf(
+    datatree_bytes: bytes | None,
     *,
     min_chains: int = 4,
     min_draws: int = 400,
@@ -230,7 +230,7 @@ def verify_idata_netcdf(
     extract_prior_predictive: bool = False,
     extract_posterior_vars: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Pillar 1 + 2 + 5 verification of persisted output/idata.nc."""
+    """Pillar 1 + 2 + 5 verification of persisted output/inference.nc."""
     base: dict[str, Any] = {
         "valid": False,
         "groups": [],
@@ -248,7 +248,7 @@ def verify_idata_netcdf(
         "diverging_array": None,
         "posterior_anchor_cube": None,
         "checks": {
-            "idata_readable": False,
+            "datatree_readable": False,
             "has_posterior_group": False,
             "has_sample_stats_group": False,
             "genuine_mcmc_stats": False,
@@ -262,12 +262,12 @@ def verify_idata_netcdf(
         },
         "error": None,
     }
-    if not idata_bytes:
-        base["error"] = "missing_idata"
+    if not datatree_bytes:
+        base["error"] = "missing_datatree"
         return base
 
     try:
-        dt = _open_datatree_from_bytes(idata_bytes)
+        dt = _open_datatree_from_bytes(datatree_bytes)
     except Exception as exc:
         base["error"] = str(exc)[:200]
         return base
@@ -277,7 +277,7 @@ def verify_idata_netcdf(
         base["groups"] = groups
         base["datatree_readable"] = True
         checks = base["checks"]
-        checks["idata_readable"] = True
+        checks["datatree_readable"] = True
 
         has_post = "posterior" in dt.children
         has_stats = "sample_stats" in dt.children
@@ -372,7 +372,7 @@ def verify_idata_netcdf(
         base["n_divergences"] = n_div
 
         # Extract up to 25 non-degenerate posterior scalar series (chain, draw, K)
-        # for independent MCMC faithfulness verification straight from idata.nc.
+        # for independent MCMC faithfulness verification straight from inference.nc.
         if shape_ok and all_finite:
             series_list: list[np.ndarray] = []
             for name in post_vars:
@@ -502,6 +502,117 @@ def check_prior_predictive_bounds(
             "prior_q50": q50,
             "prior_q95": q95,
             "prior_extreme_hi_frac": extreme_hi,
+        },
+    }
+
+
+def select_prior_predictive_outcome(
+    prior_arrays: dict[str, np.ndarray],
+    *,
+    preferred_names: tuple[str, ...] = (
+        "y_original_scale",
+        "sales_original_scale",
+        "sales",
+        "y_obs",
+        "y",
+        "likelihood",
+        "obs",
+    ),
+) -> tuple[str | None, np.ndarray | None]:
+    """Select the primary observed outcome array from prior_predictive variables."""
+    if not prior_arrays:
+        return None, None
+    lower_map = {k.lower(): k for k in prior_arrays}
+    for name in preferred_names:
+        if name in prior_arrays:
+            return name, prior_arrays[name]
+        if name.lower() in lower_map:
+            key = lower_map[name.lower()]
+            return key, prior_arrays[key]
+    for key in prior_arrays:
+        lk = key.lower()
+        if any(
+            tok in lk
+            for tok in ("y_", "_y", "sales", "obs", "target", "revenue", "count")
+        ):
+            return key, prior_arrays[key]
+    # Fallback: largest array by element count (observed arrays span observations)
+    best_key = max(prior_arrays, key=lambda k: int(np.asarray(prior_arrays[k]).size))
+    return best_key, prior_arrays[best_key]
+
+
+def check_standardized_prior_predictive_bounds(
+    prior_draws: np.ndarray | None,
+    *,
+    center_tol: float = 2.0,
+    lower_q05: float = -15.0,
+    upper_q95: float = 15.0,
+    extreme_bound: float = 50.0,
+    min_spread: float = 0.15,
+    min_sd: float = 0.05,
+    min_draws: int = 100,
+    max_extreme_frac: float = 0.25,
+) -> dict[str, Any]:
+    """Two-sided plausibility check for zero-centered standardized prior_predictive draws.
+
+    Rejects both exploding negative/positive tails and collapsed zero-centered priors.
+    """
+    if prior_draws is None:
+        return {
+            "pass": False,
+            "checks": {
+                "present": False,
+                "finite": False,
+                "nondegenerate": False,
+                "two_sided_plausible": False,
+                "non_collapsed_spread": False,
+            },
+            "metrics": {},
+        }
+    arr = np.asarray(prior_draws, dtype=np.float64)
+    n_draws = arr.shape[0] if arr.ndim <= 2 else int(arr.shape[0] * arr.shape[1])
+    flat = arr.reshape(-1)
+    finite = bool(flat.size >= min_draws and np.all(np.isfinite(flat)))
+    if not finite:
+        return {
+            "pass": False,
+            "checks": {
+                "present": True,
+                "finite": False,
+                "nondegenerate": False,
+                "two_sided_plausible": False,
+                "non_collapsed_spread": False,
+            },
+            "metrics": {},
+        }
+    q05, q50, q95 = (float(x) for x in np.quantile(flat, [0.05, 0.50, 0.95]))
+    sd = float(np.std(flat))
+    iqr90 = q95 - q05
+    nondeg = n_draws >= min_draws and sd > 1e-9
+    extreme_frac = float(np.mean(np.abs(flat) > extreme_bound))
+    two_sided_ok = (
+        abs(q50) <= center_tol
+        and q05 >= lower_q05
+        and q95 <= upper_q95
+        and extreme_frac <= max_extreme_frac
+    )
+    spread_ok = iqr90 >= min_spread and sd >= min_sd
+    checks = {
+        "present": True,
+        "finite": finite,
+        "nondegenerate": nondeg,
+        "two_sided_plausible": two_sided_ok,
+        "non_collapsed_spread": spread_ok,
+    }
+    return {
+        "pass": all(checks.values()),
+        "checks": checks,
+        "metrics": {
+            "prior_q05": q05,
+            "prior_q50": q50,
+            "prior_q95": q95,
+            "prior_sd": sd,
+            "prior_extreme_abs_frac": extreme_frac,
         },
     }
 
@@ -705,10 +816,10 @@ def inspect_datatree_syntax(
 
 def detect_prior_predictive_usage(
     script_text: str,
-    idata_meta: dict[str, Any],
+    datatree_meta: dict[str, Any],
 ) -> bool:
     """Detect whether prior predictive checking was performed via any valid API."""
-    if bool(idata_meta.get("has_prior_predictive")):
+    if bool(datatree_meta.get("has_prior_predictive")):
         return True
     return bool(
         re.search(
@@ -720,10 +831,10 @@ def detect_prior_predictive_usage(
 
 def detect_posterior_predictive_usage(
     script_text: str,
-    idata_meta: dict[str, Any],
+    datatree_meta: dict[str, Any],
 ) -> bool:
     """Detect whether posterior predictive or model-adequacy checking was performed."""
-    if bool(idata_meta.get("has_posterior_predictive")):
+    if bool(datatree_meta.get("has_posterior_predictive")):
         return True
     return bool(
         re.search(
@@ -736,7 +847,7 @@ def detect_posterior_predictive_usage(
 
 def evaluate_best_practices(
     script_text: str,
-    idata_meta: dict[str, Any],
+    datatree_meta: dict[str, Any],
     *,
     runtime_profile: str,
     tree: ast.AST | None = None,
@@ -745,7 +856,7 @@ def evaluate_best_practices(
     allow_adequacy_audit_as_ppc: bool = False,
     explicit_seed_ok: bool = True,
 ) -> dict[str, Any]:
-    """Non-prescriptive general Bayesian best-practices gate for outcomes-v3.
+    """Non-prescriptive general Bayesian best-practices gate for outcomes-v3.1.
 
     Accepts any valid implementation of each practice while rejecting unassisted
     workflows that skip prior/posterior predictive checks, omit seeds, or use
@@ -755,11 +866,11 @@ def evaluate_best_practices(
     has_bracket_dt, has_legacy_attr = inspect_datatree_syntax(script_text, tree)
     modern_dt_ok = (not has_legacy_attr) if is_pymc6 else True
     prior_pp_ok = (
-        detect_prior_predictive_usage(script_text, idata_meta)
+        detect_prior_predictive_usage(script_text, datatree_meta)
         if require_prior_predictive
         else True
     )
-    post_pp_used = detect_posterior_predictive_usage(script_text, idata_meta)
+    post_pp_used = detect_posterior_predictive_usage(script_text, datatree_meta)
     adequacy_audit_used = bool(
         re.search(
             r"""\b(placebo|pareto_k|loo|psense|power_scale|ppc|pit_ks|coverage)\b""",
@@ -792,7 +903,7 @@ def evaluate_best_practices(
 
 def score_tier_b_workflow(
     script_text: str,
-    idata_meta: dict[str, Any],
+    datatree_meta: dict[str, Any],
     *,
     runtime_profile: str,
     tree: ast.AST | None = None,
@@ -806,7 +917,7 @@ def score_tier_b_workflow(
     is_pymc6 = runtime_profile in {"core", "extras", "marketing"}
     has_bracket_dt, has_legacy_attr = inspect_datatree_syntax(script_text, tree)
     uses_datatree_brackets: bool | None = (
-        (not has_legacy_attr and (has_bracket_dt or bool(idata_meta.get("valid"))))
+        (not has_legacy_attr and (has_bracket_dt or bool(datatree_meta.get("valid"))))
         if is_pymc6
         else None
     )
@@ -833,17 +944,17 @@ def score_tier_b_workflow(
         )
     )
     prior_pp_checked: bool | None = (
-        detect_prior_predictive_usage(script_text, idata_meta)
+        detect_prior_predictive_usage(script_text, datatree_meta)
         if prior_pp_applicable
         else None
     )
     post_pp_checked: bool | None = (
-        detect_posterior_predictive_usage(script_text, idata_meta)
+        detect_posterior_predictive_usage(script_text, datatree_meta)
         if ppc_applicable
         else None
     )
     log_lik_stored: bool | None = (
-        bool(idata_meta.get("has_log_likelihood"))
+        bool(datatree_meta.get("has_log_likelihood"))
         if log_likelihood_applicable
         else None
     )

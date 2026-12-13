@@ -40,6 +40,7 @@ mlx = { version = ">=0.32,<0.33", extras = ["cpu"] }
 pytensor = ">=3.3.8,<3.4"
 pymc-extras = { version = ">=0.17,<0.18", extras = ["histogram"] }
 h5netcdf = { version = ">=1.8.1,<2", extras = ["h5py"] }
+zarr = ">=3.1,<4"
 
 [environments]
 default = { features = ["pytensor-current"], solve-group = "cpu" }

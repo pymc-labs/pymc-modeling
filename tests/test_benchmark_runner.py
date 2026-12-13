@@ -141,13 +141,15 @@ def test_dispatch_gate_admits_protocol_5_grant_and_rejects_replay(
         )
 
 
-@pytest.mark.skipif(
-    not (RUNTIME_ROOT / ".pixi/envs/core/bin/python").is_file(),
-    reason="locked worker-runtime core environment not present locally",
-)
-def test_readonly_bwrap_sandbox_blocks_input_and_skill_writes_allows_output(tmp_path):
+@pytest.mark.parametrize("profile", ["core", "extras", "marketing", "causalpy"])
+def test_readonly_bwrap_sandbox_blocks_input_and_skill_writes_allows_output(
+    tmp_path, profile
+):
+    prefix = RUNTIME_ROOT / ".pixi/envs" / profile
+    if not (prefix / "bin/python").is_file():
+        pytest.skip(f"locked worker-runtime {profile} environment not present locally")
     case = hsgp_scale.build_case(100)
-    work = tmp_path / "work"
+    work = tmp_path / f"work_{profile}"
     repo = Path(__file__).resolve().parents[1]
     try:
         outcomes.export_workspace(
@@ -158,7 +160,6 @@ def test_readonly_bwrap_sandbox_blocks_input_and_skill_writes_allows_output(tmp_
             skill_source=repo,
             expected_sha256=exposure.source_digest(repo),
         )
-        prefix = RUNTIME_ROOT / ".pixi/envs/core"
         rc, out = asyncio.run(
             sandbox.run_worker(
                 prefix,
@@ -168,7 +169,7 @@ def test_readonly_bwrap_sandbox_blocks_input_and_skill_writes_allows_output(tmp_
             )
         )
         assert rc == 0, out
-        assert out.strip() == campaign.EXPECTED_PYMC["core"]
+        assert out.strip() == campaign.EXPECTED_PYMC[profile]
     finally:
         outcomes.cleanup_workspace(work)
 

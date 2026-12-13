@@ -49,10 +49,10 @@ PyMC-Marketing.
    ad-hoc quadrature or hand-rolled SciPy substitutes) before diagnostics or
    enrichment. Generic `pymc_marketing.mlflow.autolog()` does not save its
    upstream MLflow root artifact `idata.nc`: explicitly serialize/upload your
-   local file or call `log_inference_data`. For domain-model autologging
-   (`log_mmm`/`log_clv`/`log_bass`) and `log_inference_data` in `1.5.0+`,
-   `idata_format="netcdf" | "zarr"` defaults to `"netcdf"` and selects the persisted
-   format (`"zarr"` requires `pymc-marketing[zarr]`, with caveats on case-insensitive
+   local file or call `log_inference_data(dt, save_file=...)`. For domain-model
+   autologging (`autolog(log_mmm=..., log_clv=..., log_bass=..., idata_format=...)`)
+   in `1.5.0+`, `idata_format="netcdf" | "zarr"` defaults to `"netcdf"` and selects
+   the persisted format (`"zarr"` requires `pymc-marketing[zarr]`, with caveats on case-insensitive
    filesystems, Zarr 3 string coordinates, and `mlflow>=3.18.0` for proxied artifact servers).
    Generate prior predictive and posterior predictive checks inside the reproducible
    pipeline script and persist `prior_predictive` and `posterior_predictive` groups

@@ -1,4 +1,4 @@
-"""Protocol 5 (outcomes-v3) live three-arm benchmark campaign runner.
+"""Protocol 5 (outcomes-v3.1) live three-arm benchmark campaign runner.
 
 Enforces read-only inputs and skill snapshots inside bubblewrap, routes all
 provider requests through the one-use dispatch gate, collects declared
@@ -791,7 +791,7 @@ class OutcomesCampaign:
                 self.sender.route.endpoint + " via exact-byte pinned HTTPS sender"
             ),
             "owner_authorization_reference": (
-                "Direct user authorization to run Protocol 5 outcomes-v3 campaign"
+                "Direct user authorization to run Protocol 5 outcomes-v3.1 campaign"
             ),
             "card_policy_reference": (
                 "cold native discovery, kernel read-only inputs/skills probe, and "
@@ -840,7 +840,7 @@ class OutcomesCampaign:
 
 async def _main() -> None:
     ap = argparse.ArgumentParser(
-        description="Run a hardened Protocol 5 (outcomes-v3) live benchmark campaign."
+        description="Run a hardened Protocol 5 (outcomes-v3.1) live benchmark campaign."
     )
     ap.add_argument(
         "asset", type=Path, help="new output directory for campaign evidence"

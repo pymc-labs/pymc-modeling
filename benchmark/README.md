@@ -76,27 +76,27 @@ environments change, run a new matched comparison.
 reservation. Exporting and offline grading do not prove live exposure or
 authorize a launch.
 
-## Protocol 5 (`outcomes-v2`): Expert open-ended modeling outcomes
+## Protocol 5 (`outcomes-v3.1`): Expert open-ended modeling outcomes
 
 Historical Protocols 1-4 remain intact as regression checks; their prescribed-model tasks saturate at 100% across arms and must not be used to claim skill effectiveness.
 
-Protocol 5 (`outcomes-v2`) evaluates eight expert multi-regime modeling outcome families spanning all 13 canonical skills inside kernel-enforced read-only workspaces (`--ro-bind` on `TASK.md`, `inputs/`, and staged skills; writable `output/`). Submitted artifacts are graded in an isolated `python -I` assessor subprocess (resource limits, network and subprocess guards) without ever executing participant code on the host.
+Protocol 5 (`outcomes-v3.1`) evaluates eight expert multi-regime modeling outcome families spanning all 13 canonical skills inside kernel-enforced read-only workspaces (`--ro-bind` on `TASK.md`, `inputs/`, and staged skills; writable `output/`). Submitted artifacts are graded in an isolated `python -I` assessor subprocess (resource limits, network and subprocess guards) without ever executing participant code on the host.
 
 Grading uses a **two-tier evaluation contract** built on **five non-dogmatic pillars**:
 
-- **Tier A (hard pass/fail):** Genuine probabilistic inference verified from persisted `output/idata.nc` (`posterior` and `sample_stats` groups), natural-scale prior predictive discipline on greenfield modeling tasks, independent MCMC faithfulness on `<= 25` decision-critical estimands (`0` divergences, rank-normalized R-hat `<= 1.015`, bulk ESS `>= 400`, tail ESS `>= 300`, `MCSE / SD <= 0.06`), domain-appropriate model criticism and leakage-free validation, reproducibility, and scientific/decision accuracy.
+- **Tier A (hard pass/fail):** Genuine probabilistic inference verified from persisted `output/inference.nc` (`posterior` and `sample_stats` groups), natural-scale prior predictive discipline on greenfield modeling tasks, independent MCMC faithfulness on `<= 25` decision-critical estimands (`0` divergences, rank-normalized R-hat `<= 1.015`, bulk ESS `>= 400`, tail ESS `>= 300`, `MCSE / SD <= 0.06`), domain-appropriate model criticism and leakage-free validation, reproducibility, and scientific/decision accuracy.
 - **Tier B (unprompted workflow-quality scorecard):** Non-leaking telemetry (`workflow_by_arm` and `tier_b_score`) measuring unprompted prior/posterior predictive checks, `log_likelihood` storage, ArviZ diagnostics, `nutpie` and `pymc.dims` adoption, and modern `DataTree` bracket indexing on PyMC 6+ runtimes without gating Tier A pass/fail.
 
 | Task ID | Runtime | Targeted skills and expert failure modes |
 |---|---|---|
-| `hsgp-scale-and-prior-sensitivity` | `core` | Large-N (`n = 1,500`) HSGP gap/extrapolation + alternative-prior sensitivity; sparse `p > n` non-conjugate overdispersed count shrinkage (`idata.nc` required) |
-| `extras-statespace-and-marginalization` | `core` | Structural state-space forecasting with missing blocks; 3-state HMM marginalization and regime recovery; strongly correlated non-funnel geometry (`nutpie` low-rank adaptation or reparameterization) |
+| `hsgp-scale-and-prior-sensitivity` | `core` | Large-N (`n = 1,500`) HSGP gap/extrapolation + alternative-prior sensitivity; sparse `p > n` non-conjugate overdispersed count shrinkage (`inference.nc` required) |
+| `extras-statespace-and-marginalization` | `extras` | Structural state-space forecasting with missing blocks; 3-state HMM marginalization and regime recovery; strongly correlated non-funnel geometry (`nutpie` low-rank adaptation or reparameterization) |
 | `marketing-mmm-causal` | `marketing` | Multidimensional (`geo x channel`) MMM with simultaneous confounder, mediator, and collider DAG, lift-test calibration, and risk-adjusted budget optimization |
 | `marketing-choice-clv` | `marketing` | New-product launch cannibalization (`MVITS`) net-incremental decisioning; chronological RFM CLV (`ParetoNBD` + `GammaGamma`) with spend-frequency independence audit |
 | `bambi-distributional-loo` | `core` | Bambi hierarchical distributional/heteroscedastic regression with high-leverage heavy tails triggering `Pareto-k > 0.7`, LOO/stacking comparison, and marginal group slopes |
 | `pytensor-dims-and-custom-ops` | `core` | Multi-axis `pymc.dims` panel with out-of-sample `pm.set_data` coordinate updates; nonlinear `pytensor.scan` multi-step rollout; non-elementary implicit response law requiring custom PyTensor `Op` VJP + Numba lowering |
 | `causalpy-identification-audit` | `causalpy` | Synthetic Control valid identification, genuinely unidentifiable non-parallel structural-break violation, and Difference-in-Differences with calibrated placebo checks |
-| `mlops-restoration-audit` | `marketing` | De-leaked MLflow tracking and fresh-scope restoration of a `pymc-marketing` MMM on natural USD scale, `idata.nc` persistence beyond `autolog()`, and PII tracking governance |
+| `mlops-restoration-audit` | `marketing` | De-leaked MLflow tracking and fresh-scope restoration of a `pymc-marketing` MMM on natural USD scale, `inference.nc` persistence beyond `autolog()`, and PII tracking governance |
 
 ```bash
 pixi run --locked -e extras python -m benchmark list-outcomes

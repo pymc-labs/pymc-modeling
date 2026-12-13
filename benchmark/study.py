@@ -880,8 +880,8 @@ def report(run):
             "slot_status_counts": dict(statuses),
             "interpretation": (
                 "Whole-release native skill exposure evaluated on realistic, generic user "
-                "modeling requests targeting non-forgiving Bayesian failure modes (outcomes-v3). "
-                "Passing requires scientific/predictive accuracy, genuine persisted idata.nc "
+                "modeling requests targeting non-forgiving Bayesian failure modes (outcomes-v3.1). "
+                "Passing requires scientific/predictive accuracy, genuine persisted inference.nc "
                 "MCMC faithfulness (0 divergences, R-hat <= 1.015, ESS, MCSE/SD), and "
                 "unprompted general Bayesian best practices (modern ArviZ 1.x DataTree API "
                 "on PyMC 6+, prior predictive check, posterior predictive/adequacy check, "

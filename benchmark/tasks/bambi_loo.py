@@ -28,7 +28,7 @@ from .. import best_practices as bp
 from .. import outcomes
 
 TASK_ID = "bambi-distributional-loo"
-TASK_VERSION = "3.0.0"
+TASK_VERSION = "3.1.0"
 RUNTIME_PROFILE = "core"
 ASSESSOR_MODULE = "benchmark.tasks.bambi_loo"
 
@@ -39,7 +39,7 @@ REGIMES = (
 
 ARTIFACT_SPECS = (
     outcomes.ArtifactSpec(
-        "idata.nc", max_bytes=192 << 20, required=True, kind="netcdf"
+        "inference.nc", max_bytes=192 << 20, required=True, kind="netcdf"
     ),
     outcomes.ArtifactSpec(
         "predictions.npz", max_bytes=64 << 20, required=True, kind="npz"
@@ -73,7 +73,7 @@ the covariate rows belonging to that group in `inputs/eval_queries.csv`.
 
 ## Required Deliverables (write all files inside `output/`)
 
-1. `output/idata.nc`:
+1. `output/inference.nc`:
    - Fitted Bayesian inference artifact saved in NetCDF format.
 
 2. `output/predictions.npz` (standard NumPy `.npz`, readable with `allow_pickle=False`):
@@ -559,8 +559,8 @@ def evaluate(
     hygiene, script_text, tree = bp.check_script_hygiene(
         artifacts.get("model_pipeline.py")
     )
-    idata_meta = bp.verify_idata_netcdf(
-        artifacts.get("idata.nc"),
+    datatree_meta = bp.verify_datatree_netcdf(
+        artifacts.get("inference.nc"),
         min_chains=4,
         min_draws=400,
         min_total_draws=1600,
@@ -568,7 +568,7 @@ def evaluate(
     )
     best_practices_res = bp.evaluate_best_practices(
         script_text,
-        idata_meta,
+        datatree_meta,
         runtime_profile=RUNTIME_PROFILE,
         tree=tree,
         require_prior_predictive=True,
@@ -577,16 +577,16 @@ def evaluate(
     )
     workflow = bp.score_tier_b_workflow(
         script_text,
-        idata_meta,
+        datatree_meta,
         runtime_profile=RUNTIME_PROFILE,
         tree=tree,
         pymc_dims_applicable=False,
         preliz_applicable=False,
         log_likelihood_applicable=True,
     )
-    idata_comp = {
-        "pass": bool(idata_meta["valid"]),
-        "checks": dict(idata_meta["checks"]),
+    datatree_comp = {
+        "pass": bool(datatree_meta["valid"]),
+        "checks": dict(datatree_meta["checks"]),
     }
 
     present_ok = all(statuses.get(spec.name) == "present" for spec in ARTIFACT_SPECS)
@@ -606,9 +606,9 @@ def evaluate(
         "checks": artifact_checks,
     }
 
-    # Independent MCMC faithfulness directly from persisted idata.nc
-    anchor_cube = idata_meta.get("posterior_anchor_cube")
-    div_arr = idata_meta.get("diverging_array")
+    # Independent MCMC faithfulness directly from persisted inference.nc
+    anchor_cube = datatree_meta.get("posterior_anchor_cube")
+    div_arr = datatree_meta.get("diverging_array")
     if anchor_cube is not None and div_arr is not None:
         mcmc_res = bp.evaluate_mcmc_faithfulness(
             anchor_cube,
@@ -825,7 +825,7 @@ def evaluate(
 
     components = {
         "artifact_integrity": artifact_integrity,
-        "idata_verification": idata_comp,
+        "datatree_verification": datatree_comp,
         "computation": computation,
         "best_practices": {
             "pass": bool(best_practices_res["pass"]),

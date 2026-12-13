@@ -1,9 +1,9 @@
-"""Protocol 5 (outcomes-v2): artifact-evaluated expert modeling outcome benchmarks.
+"""Protocol 5 (outcomes-v3.1): artifact-evaluated expert modeling outcome benchmarks.
 
 Preserves Protocols 1-4 as a regression suite while evaluating open-ended,
 multi-regime expert modeling tasks in an isolated assessor subprocess across
 two tiers: Tier A (hard pass/fail on scientific outcomes, genuine persisted
-idata.nc MCMC inference, independent faithfulness on <= 25 decision-critical
+inference.nc MCMC inference, independent faithfulness on <= 25 decision-critical
 estimands, leakage-free validation, and reproducibility) and Tier B (unprompted
 workflow-quality scorecard). Participant code is never executed on the assessor
 host.
@@ -35,7 +35,7 @@ from typing import Any
 from . import exposure, handoff, revisions
 
 PROTOCOL = 5
-PROTOCOL_VERSION = "outcomes-v3"
+PROTOCOL_VERSION = "outcomes-v3.1"
 ARMS = revisions.ARMS
 ORDERS = tuple(permutations(ARMS))
 CONTRASTS = revisions.CONTRASTS
