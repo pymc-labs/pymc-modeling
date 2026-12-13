@@ -1,6 +1,6 @@
 {
   "name": "pymc-modeling",
-  "version": "7.1.0",
+  "version": "6.5.0",
   "owner": {
     "name": "PyMC Labs",
     "url": "https://www.pymc-labs.com"
@@ -39,7 +39,7 @@
     },
     {
       "name": "pymc-modeling",
-      "version": "7.1.0",
+      "version": "6.5.0",
       "description": "Backwards-compatible bundle of core PyMC modeling, PyMC-Extras, prior elicitation, ArviZ diagnostics, PyTensor workflows, and MLflow tracking.",
       "source": "./",
       "strict": false,
@@ -54,7 +54,7 @@
     },
     {
       "name": "pymc-all",
-      "version": "7.1.0",
+      "version": "6.5.0",
       "description": "Complete PyMC Labs skill bundle across core modeling, PyMC-Extras, Bambi, nutpie, PyMC-Marketing, CausalPy, and MLflow MLOps.",
       "source": "./",
       "strict": false,

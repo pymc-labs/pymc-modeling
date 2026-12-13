@@ -117,7 +117,7 @@ Choose either a plugin installation or the Skills CLI/manual copy for a given sk
 
 ## Compatibility & Versioning
 
-- **Marketplace releases** use SemVer (`v7.0.0`, `v7.1.0`, ...).
+- **Marketplace releases** match the target PyMC release (`v6.4.0`, `v6.5.0`, ...).
 - **Plugins** carry decoupled versions matched to their primary upstream stack:
   - `pymc-core`: tracks PyMC `6.5.x` (`pytensor 3.4+`, `pymc-extras 0.17.x`, ArviZ `1.3+`, Bambi, nutpie; `pymc-extras 0.17.0` currently pins PyMC `<6.5` and PyTensor `<3.4`).
   - `pymc-marketing`: tracks PyMC-Marketing `1.3–1.5` (which upstream pins to PyMC `>=6.4.0,<6.5.0`; `1.2.x` pinned PyMC `>=6.3.1,<6.4.0`).
