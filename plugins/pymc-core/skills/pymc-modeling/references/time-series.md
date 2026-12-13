@@ -112,7 +112,7 @@ PyTensor derivative-protocol compatibility in the installed release.
 ## State-space models
 
 For linear Gaussian state-space models, use the focused
-[pymc-extras state-space reference](../../pymc-extras/references/extras-statespace.md). It covers 0.15.1 model
+[pymc-extras state-space reference](../../pymc-extras/references/extras-statespace.md). It covers state-space model
 selection, structural composition, named priors, graph construction, fitting,
 state simulation, missing observations, exogenous scenarios and future forecasts.
 

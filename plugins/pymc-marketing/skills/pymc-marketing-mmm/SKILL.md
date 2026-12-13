@@ -15,8 +15,8 @@ posterior uncertainty into constrained budget allocations.
 
 ## Resolve compatibility first
 
-This guidance targets PyMC-Marketing `1.2.x` (PyMC `>=6.3.1,<6.4.0`, ArviZ
-`1.2+` DataTree, `pymc-extras >=0.15,<0.16`). Do not mutate or downgrade a
+This guidance targets PyMC-Marketing `1.3–1.5` (PyMC `>=6.4.0,<6.5.0`, ArviZ
+`1.2+` DataTree, `pymc-extras >=0.16,<0.17`; `1.2.x` pinned PyMC `>=6.3.1,<6.4.0` and `pymc-extras >=0.15,<0.16`). Do not mutate or downgrade a
 working environment without user confirmation. Inspect installed versions and
 signatures (`inspect.signature(MMM)`, `help(BudgetOptimizer)`) before adapting
 examples to another release.

@@ -1,6 +1,6 @@
 {
   "name": "pymc-mlops",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "MLflow experiment tracking, DataTree artifact persistence, PyMC-Marketing autologging, and MMM model restoration.",
   "author": {
     "name": "PyMC Labs",

@@ -8,7 +8,7 @@ Every skill follows the [Agent Skills specification](https://agentskills.io/spec
 
 Install only the modular plugin(s) you need, or install the complete bundle.
 
-### `pymc-core` (`6.4.0` — PyMC `6.4+`, PyTensor `3.3+`, ArviZ `1.3+` DataTree, `pymc-extras 0.16+`, Bambi, nutpie)
+### `pymc-core` (`6.5.0` — PyMC `6.5+`, PyTensor `3.4+`, ArviZ `1.3+` DataTree, `pymc-extras 0.17+`, Bambi, nutpie)
 
 | Skill | Use it for |
 |---|---|
@@ -22,7 +22,7 @@ Install only the modular plugin(s) you need, or install the complete bundle.
 
 Includes dual-harness hooks (`env-probe`, `code-guard`, `workflow-guard`), commands (`/pymc-core:diagnose`, `/pymc-core:prior-check`, `/pymc-core:env-check`), and subagents (`model-reviewer`, `diagnostics-auditor`).
 
-### `pymc-marketing` (`1.2.0` — PyMC-Marketing `1.2.x`, PyMC `>=6.3.1,<6.4.0`)
+### `pymc-marketing` (`1.5.0` — PyMC-Marketing `1.3–1.5`, PyMC `>=6.4.0,<6.5.0`)
 
 | Skill | Use it for |
 |---|---|
@@ -41,20 +41,20 @@ Includes marketing-aware hooks, `/pymc-marketing:mmm-audit`, and the `mmm-review
 
 Includes `/causalpy:causal-check` and the `causal-reviewer` subagent.
 
-### `pymc-mlops` (`1.0.0`)
+### `pymc-mlops` (`1.1.0`)
 
 | Skill | Use it for |
 |---|---|
-| [pymc-mlflow](plugins/pymc-mlops/skills/pymc-mlflow/SKILL.md) | MLflow experiment tracking, DataTree NetCDF artifacts, `pymc_marketing.mlflow` autologging, and native MMM persistence |
+| [pymc-mlflow](plugins/pymc-mlops/skills/pymc-mlflow/SKILL.md) | MLflow experiment tracking, DataTree NetCDF/Zarr artifacts, `pymc_marketing.mlflow` autologging, and native MMM persistence |
 
 ## Lifecycle Hooks & Guardrails
 
 `pymc-core` and `pymc-marketing` ship stdlib-only Python lifecycle hooks that automatically adapt to both **Claude Code** (`hooks/hooks.json`, snake_case payloads) and **Antigravity** (root `hooks.json`, camelCase payloads):
 
-1. **`env-probe` (`SessionStart`):** Read-only `importlib.metadata` probe of your workspace's Python environment (never imports PyMC or installs packages). Injects installed versions and API-era notes (e.g., ArviZ 1.x DataTree vs `<1.0`, PyMC-Marketing `1.2.0` PyMC `<6.4` pin).
+1. **`env-probe` (`SessionStart`):** Read-only `importlib.metadata` probe of your workspace's Python environment (never imports PyMC or installs packages). Injects installed versions and API-era notes (e.g., ArviZ 1.x DataTree vs `<1.0`, PyTensor `3.4+` cast policy, `pymc-extras` / `pymc-marketing` PyMC pin skew).
 2. **`code-guard` (`PreToolUse` + `PostToolUse` / `PostInvocation`):**
    - Prompts for confirmation before shell commands install or modify PyMC ecosystem packages.
-   - Runs fast stdlib AST checks on edited PyMC Python files (`pymc_experimental`, `pm.find_constrained_prior`, missing `random_seed`, undeclared `dims`, ArviZ 1.x attribute access, PyMC-Marketing 1.2 `original_scale` pyfunc & `autolog()` persistence caveats) plus optional `ruff check`.
+   - Runs fast stdlib AST checks on edited PyMC Python files (`pymc_experimental`, `pm.find_constrained_prior`, missing `random_seed`, undeclared `dims`, `nuts_sampler_kwargs`, `CholeskyCorrTransform(upper=...)`, ArviZ 1.x attribute access, PyMC-Marketing `1.2–1.5` `original_scale` pyfunc & `autolog()` persistence caveats) plus optional `ruff check`.
 3. **`workflow-guard` (`PostToolUse` + `Stop`):** Tracks MCMC fit runs and nudges **at most once** before concluding if divergences, rank R-hat, and ESS were not inspected.
 
 ### Configuring or Opting Out of Hooks
@@ -119,8 +119,8 @@ Choose either a plugin installation or the Skills CLI/manual copy for a given sk
 
 - **Marketplace releases** use SemVer (`v7.0.0`, `v7.1.0`, ...).
 - **Plugins** carry decoupled versions matched to their primary upstream stack:
-  - `pymc-core`: tracks PyMC `6.4.x` (`pymc-extras 0.16.x`, ArviZ `1.3+`, Bambi, nutpie).
-  - `pymc-marketing`: tracks PyMC-Marketing `1.2.x` (which upstream pins to PyMC `>=6.3.1,<6.4.0`).
+  - `pymc-core`: tracks PyMC `6.5.x` (`pytensor 3.4+`, `pymc-extras 0.17.x`, ArviZ `1.3+`, Bambi, nutpie; `pymc-extras 0.17.0` currently pins PyMC `<6.5` and PyTensor `<3.4`).
+  - `pymc-marketing`: tracks PyMC-Marketing `1.3–1.5` (which upstream pins to PyMC `>=6.4.0,<6.5.0`; `1.2.x` pinned PyMC `>=6.3.1,<6.4.0`).
   - `causalpy` & `pymc-mlops`: independent SemVer.
 - Always use the consuming project's compatible Python environment. Never override dependency pins merely to load a skill or hook.
 

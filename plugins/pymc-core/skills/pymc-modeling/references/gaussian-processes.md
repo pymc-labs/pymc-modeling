@@ -135,16 +135,11 @@ Heuristic m/c recommendations are starting points, not accuracy guarantees.
 
 ## Version-specific numerical checks
 
-Before relying on the following PyMC 6.3.1 interfaces, compare against an independent
+Before relying on the following interfaces, compare against an independent
 formula and inspect the installed source; these cautions do not assert current
 versions retain the same implementation.
 
-- **HSGPPeriodic:** for Periodic's exponent, Fourier variance weights use
-  `a=1/(4*ls²)` and `(2 if j>0 else 1)*ive(j,a)`; standard-Normal coefficients
-  need square-root weights. Check both lengthscale and variance-versus-SD
-  conventions in Periodic/HSGPPeriodic source. Internal agreement of two public
-  paths does not establish fidelity to the declared covariance. A fixed period
-  also assumes scientific stability under extrapolation.
+- **HSGPPeriodic:** PyMC 6.5.0 fixed `HSGPPeriodic` to match `Periodic` (`cov.Periodic` exponent and weights) and added `approx_hsgp_periodic_m` (`m = ceil(1.86 / ls) + 1`). On pre-6.5 releases, verify exponent and variance-versus-SD weights (`a=1/(4*ls²)` and `(2 if j>0 else 1)*ive(j,a)` for `Periodic`, taking square roots for standard-Normal coefficients), and re-fit pre-6.5 `HSGPPeriodic` models after upgrading. Internal agreement of two public paths does not establish fidelity to the declared covariance, and a fixed period assumes scientific stability under extrapolation.
 - **TP:** if the prior uses MvStudentT scale K, conditional scale is
   `(nu+beta)/(nu+n)` times the Schur complement. A covariance-parameterized formula
   with minus-two terms cannot be passed unchanged as scale. Independent univariate
@@ -158,7 +153,7 @@ explicit interval interpretation. Latent/HSGP objects use their latent interface
 unimplemented inherited `predict`/`marginal_likelihood` methods.
 
 Sources: [GP API](https://www.pymc.io/projects/docs/en/stable/api/gp.html),
-[GP implementation](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/gp/gp.py),
-[covariances](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/gp/cov.py),
-[HSGP in 6.4.0](https://github.com/pymc-devs/pymc/blob/v6.4.0/pymc/gp/hsgp_approx.py),
+[GP implementation](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/gp/gp.py),
+[covariances](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/gp/cov.py),
+[HSGP in 6.5.0](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/gp/hsgp_approx.py),
 [HSGP methodology](https://arxiv.org/abs/2004.11408).

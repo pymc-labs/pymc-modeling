@@ -86,6 +86,7 @@ These constructors retain xtensor broadcasting and named-dimension rules, not po
 
 Named `Pareto` currently needs constant `m` for its default interval transform.
 Named `VonMises` uses the named `CircularTransform`.
+PyMC 6.5.0 adds named-dimension [CustomDist](custom-likelihoods.md#named-dimension-customdist-in-pymc-650) (`pymc.dims.CustomDist`), where `dist(*params, extra_dims)` replaces `size` with a dim-length mapping and transforms require explicit `default_transform`.
 Check each constructor's parameter interface instead of assuming complete parity with ordinary PyMC distributions.
 
 Xtensors expose symbolic `dims`, `sizes`, `shape`, `ndim`, `dtype`, `broadcastable`,
@@ -112,3 +113,4 @@ Release sources:
 - [Named scalar families in 6.4.0](https://github.com/pymc-devs/pymc/blob/v6.4.0/pymc/dims/distributions/scalar.py).
 - [Named Pareto PR8422](https://github.com/pymc-devs/pymc/pull/8422).
 - [Named family additions PR8487](https://github.com/pymc-devs/pymc/pull/8487).
+- [Named CustomDist in 6.5.0](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/dims/distributions/custom.py).

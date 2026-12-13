@@ -16,7 +16,7 @@ Key checks when supplying a `causal_graphical_model` to `MMM`:
 - **Minimal adjustment set:** Inspect `cgm.minimal_adjustment_set` to see which control variables are strictly required to identify the treatment-to-outcome path and which variables (mediators/colliders/descendants of outcome) are excluded.
 - **Funnel mediation (e.g., Brand TV → Branded Search → Sales):**
   - Including `BrandedSearch` as a flat control alongside `TV` estimates only the **direct** effect of TV, stripping out TV's indirect lift through search and over-crediting search.
-  - Either omit the mediator when targeting total TV effect (and document that search is downstream), or fit an explicit multi-equation / multidimensional funnel model that separates direct and mediated paths.
+  - Either omit the mediator when targeting total TV effect (and document that search is downstream), or fit an explicit multi-equation / multidimensional funnel model (`PyMC-Marketing 1.4+` supports causal DAG / `TBFPC` checks alongside multidimensional funnel structures) that separates direct and mediated paths.
 
 ## Target-First Bayes Factor PC (`TBFPC`)
 

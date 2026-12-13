@@ -17,6 +17,7 @@ from .adapter import (
     format_post_tool_use,
     format_pre_tool_passthrough,
     format_pre_tool_use,
+    parse_major_minor,
 )
 
 PROTECTED_PACKAGE_RE = re.compile(
@@ -115,13 +116,10 @@ def _call_attr_name(node: ast.Call) -> tuple[str | None, str | None]:
 
 
 def _is_arviz_v1_plus(env_versions: dict[str, str]) -> bool:
-    arviz_ver = env_versions.get("arviz")
-    if not arviz_ver:
+    arviz_mm = parse_major_minor(env_versions.get("arviz"))
+    if arviz_mm is None:
         return True  # Default guidance assumes modern ArviZ 1.x DataTree
-    try:
-        return int(arviz_ver.split(".")[0]) >= 1
-    except ValueError:
-        return True
+    return arviz_mm[0] >= 1
 
 
 def analyze_python_source(
@@ -151,6 +149,9 @@ def analyze_python_source(
     findings: list[Finding] = []
     check_marketing = enable_marketing or ("pymc_marketing" in imports)
     arviz_v1 = _is_arviz_v1_plus(env_versions)
+    pymc_mm = parse_major_minor(env_versions.get("pymc"))
+    pymc_v6_or_default = pymc_mm is None or pymc_mm >= (6, 0)
+    pymc_v65_or_default = pymc_mm is None or pymc_mm >= (6, 5)
 
     has_autolog = False
     has_persistence = False
@@ -214,23 +215,46 @@ def analyze_python_source(
                             message="`pm.sample()` called without `random_seed=`; specify a seed for reproducibility.",
                         )
                     )
+                if "nuts_sampler_kwargs" in kw_names and pymc_v6_or_default:
+                    findings.append(
+                        Finding(
+                            rule_id="PYMC005",
+                            severity="warning",
+                            line=node.lineno,
+                            message="`pm.sample(..., nuts_sampler_kwargs=...)` is deprecated in PyMC 6+; pass `nuts={...}` instead.",
+                        )
+                    )
+
+            if (
+                attr in ("CholeskyCorrTransform", "CholeskyCorr")
+                and ("upper" in kw_names or len(node.args) > 1)
+                and pymc_v65_or_default
+            ):
+                findings.append(
+                    Finding(
+                        rule_id="PYMC006",
+                        severity="warning",
+                        line=node.lineno,
+                        message="`CholeskyCorrTransform(upper=...)` was removed in PyMC 6.5.0; CholeskyCorrTransform always returns a lower-triangular factor.",
+                    )
+                )
 
             if check_marketing:
                 if attr == "autolog":
                     has_autolog = True
                     autolog_line = node.lineno
-                if attr in ("to_netcdf", "log_inference_data", "save"):
+                if attr in ("to_netcdf", "to_zarr", "log_inference_data", "save"):
                     has_persistence = True
                 if attr == "predict" and "original_scale" in kw_names:
-                    pmm_ver = env_versions.get("pymc-marketing", "")
-                    if not pmm_ver or pmm_ver.startswith("1.2."):
+                    pmm_mm = parse_major_minor(env_versions.get("pymc-marketing"))
+                    if pmm_mm is None or (1, 2) <= pmm_mm <= (1, 5):
                         findings.append(
                             Finding(
                                 rule_id="PMM001",
                                 severity="warning",
                                 line=node.lineno,
                                 message=(
-                                    "PyMC-Marketing 1.2.0 MLflow pyfunc wrapper fails when forwarding `original_scale`; "
+                                    "PyMC-Marketing 1.2–1.5 MLflow pyfunc wrapper fails when forwarding `original_scale`; "
                                     "prefer native `MMM.load` restoration if calling a pyfunc model."
                                 ),
                             )
@@ -265,8 +289,8 @@ def analyze_python_source(
                 severity="info",
                 line=autolog_line,
                 message=(
-                    "Generic `pymc_marketing.mlflow.autolog()` does not persist `idata.nc`; "
-                    "explicitly call `idata.to_netcdf(...)` or `log_inference_data(...)`."
+                    "Generic `pymc_marketing.mlflow.autolog()` does not persist inference data; "
+                    "explicitly call `idata.to_netcdf(...)`, `idata.to_zarr(...)`, or `log_inference_data(...)`."
                 ),
             )
         )

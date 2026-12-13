@@ -191,8 +191,9 @@ posterior samples merely because they occupy a `posterior` group.
 `fit_blackjax_pathfinder(model=model, num_draws=..., random_seed=...)` is a
 separate **single-path** API, without multi-path aggregation or jitter retries.
 
-Extras 0.16.0 supports float32 Pathfinder models through explicit casts at model evaluation and posterior transformation boundaries.
+Extras 0.16.0+ supports float32 Pathfinder models through explicit casts at model evaluation and posterior transformation boundaries.
 Its BFGS calculations still use float64. This change does not establish float32 accuracy for a specific model.
+Extras 0.17.0 additionally passes known static parameter shapes inside Pathfinder initialization/evaluation and introduces `fit_advi` in `pymc_extras.inference.advi` (adding `fit` and `optimizer_result` groups to the returned `DataTree`), while still pinning `pymc>=6.4.0,<6.5` and `pytensor>=3.3.8,<3.4`.
 
 ## INLA: select a latent-Gaussian structure, not an arbitrary model
 
@@ -360,16 +361,16 @@ Sources: [core VI](https://www.pymc.io/projects/docs/en/stable/api/vi.html),
 - [Core MAP source](https://github.com/pymc-devs/pymc/blob/v6.4.0/pymc/tuning/starting.py).
 - [MAP modernization PR8429](https://github.com/pymc-devs/pymc/pull/8429).
 - [Extras inference](https://www.pymc.io/projects/extras/en/stable/api/inference.html).
-- [Release dispatcher](https://github.com/pymc-devs/pymc-extras/blob/v0.16.0/pymc_extras/inference/fit.py).
-- [MAP and Laplace source](https://github.com/pymc-devs/pymc-extras/tree/v0.16.0/pymc_extras/inference/laplace_approx).
-- [DADVI source](https://github.com/pymc-devs/pymc-extras/blob/v0.16.0/pymc_extras/inference/dadvi/dadvi.py).
-- [Pathfinder source and output schema](https://github.com/pymc-devs/pymc-extras/tree/v0.16.0/pymc_extras/inference/pathfinder).
+- [Release dispatcher](https://github.com/pymc-devs/pymc-extras/blob/v0.17.0/pymc_extras/inference/fit.py).
+- [MAP and Laplace source](https://github.com/pymc-devs/pymc-extras/tree/v0.17.0/pymc_extras/inference/laplace_approx).
+- [DADVI source](https://github.com/pymc-devs/pymc-extras/blob/v0.17.0/pymc_extras/inference/dadvi/dadvi.py).
+- [Pathfinder source and output schema](https://github.com/pymc-devs/pymc-extras/tree/v0.17.0/pymc_extras/inference/pathfinder).
 - [Float32 Pathfinder PR813](https://github.com/pymc-devs/pymc-extras/pull/813).
-- [Full-rank guide source](https://github.com/pymc-devs/pymc-extras/blob/v0.16.0/pymc_extras/inference/advi/autoguide.py).
+- [Full-rank guide and fit_advi source](https://github.com/pymc-devs/pymc-extras/tree/v0.17.0/pymc_extras/inference/advi).
 - [JAX guide correction PR795](https://github.com/pymc-devs/pymc-extras/pull/795).
-- [INLA source](https://github.com/pymc-devs/pymc-extras/blob/v0.16.0/pymc_extras/inference/INLA/inla.py).
+- [INLA source](https://github.com/pymc-devs/pymc-extras/blob/v0.17.0/pymc_extras/inference/INLA/inla.py).
 - [Laplace recovery PR790](https://github.com/pymc-devs/pymc-extras/pull/790).
-- [Release dependency metadata](https://github.com/pymc-devs/pymc-extras/blob/v0.16.0/pyproject.toml).
+- [Release dependency metadata](https://github.com/pymc-devs/pymc-extras/blob/v0.17.0/pyproject.toml).
 
 [ADVI](https://jmlr.org/papers/v18/16-107.html),
 [DADVI](https://www.jmlr.org/papers/v25/23-1015.html),

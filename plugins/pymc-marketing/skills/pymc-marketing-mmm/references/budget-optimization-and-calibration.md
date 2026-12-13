@@ -49,4 +49,4 @@ periods/geos) using the fitted MMM posterior predictive response.
 ## Persistence & MLflow Caution
 
 - Prefer native `mmm.save(path)` and `MMM.load(path)` for restoring full `MMM` state and running predictions/optimization.
-- In PyMC-Marketing `1.2.0`, the built-in MLflow `pyfunc` wrapper has a known upstream limitation forwarding `original_scale`. See `pymc-mlflow` (`mmm-persistence.md`) for exact details and verified workarounds.
+- In PyMC-Marketing `1.2.0–1.5.0`, the built-in MLflow `pyfunc` wrapper has a known upstream limitation forwarding `original_scale`. See `pymc-mlflow` (`mmm-persistence.md`) for exact details and verified workarounds.

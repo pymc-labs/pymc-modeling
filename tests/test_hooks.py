@@ -14,6 +14,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "shared"))
 
+from pymc_hooks.adapter import parse_major_minor  # noqa: E402
 from pymc_hooks.code_guard import (  # noqa: E402
     analyze_python_source,
     check_shell_env_mutation,
@@ -96,6 +97,119 @@ class TestAstAndCompatibilityRules(unittest.TestCase):
             {"arviz_legacy", "pymc_legacy", "h5netcdf_missing"},
         )
 
+        pymc65_notes = build_compatibility_notes(
+            {
+                "pymc": "6.5.0",
+                "pytensor": "3.4.1",
+                "pymc-extras": "0.17.0",
+                "pymc-marketing": "1.5.0",
+                "arviz": "1.3.0",
+                "h5netcdf": "1.8.1",
+            }
+        )
+        self.assertEqual(
+            set(pymc65_notes),
+            {
+                "arviz_datatree",
+                "pymc_marketing_pin_skew",
+                "pymc_extras_pin_skew",
+                "pytensor_cast_policy",
+            },
+        )
+        self.assertIn("numpy+floatX", pymc65_notes["pytensor_cast_policy"])
+
+        pytensor33_notes = build_compatibility_notes({"pytensor": "3.3.7"})
+        self.assertIn("custom", pytensor33_notes["pytensor_cast_policy"])
+
+        # Independent arms of pymc_extras_pin_skew and <0.16 split.
+        extras_pymc_only = build_compatibility_notes(
+            {"pymc": "6.5.0", "pymc-extras": "0.17.0", "h5netcdf": "1.8.1"}
+        )
+        self.assertEqual(set(extras_pymc_only), {"pymc_extras_pin_skew"})
+        self.assertIn("PyMC >=6.4.0,<6.5", extras_pymc_only["pymc_extras_pin_skew"])
+
+        extras_pytensor_only = build_compatibility_notes(
+            {"pytensor": "3.4.0", "pymc-extras": "0.17.0"}
+        )
+        self.assertIn("pymc_extras_pin_skew", extras_pytensor_only)
+
+        extras_015_skew = build_compatibility_notes(
+            {"pymc": "6.4.0", "pymc-extras": "0.15.1", "h5netcdf": "1.8.1"}
+        )
+        self.assertIn("pymc_extras_pin_skew", extras_015_skew)
+        self.assertIn("PyMC <6.4", extras_015_skew["pymc_extras_pin_skew"])
+        self.assertNotIn("6.4.0,<6.5", extras_015_skew["pymc_extras_pin_skew"])
+
+        # pymc-marketing vs pymc-extras / lower-bound PyMC skew.
+        pmm_extras_skew = build_compatibility_notes(
+            {"pymc-marketing": "1.5.0", "pymc-extras": "0.17.0", "h5netcdf": "1.8.1"}
+        )
+        self.assertIn("pymc_marketing_pin_skew", pmm_extras_skew)
+
+        pmm_low_pymc_skew = build_compatibility_notes(
+            {"pymc": "6.3.2", "pymc-marketing": "1.5.0", "h5netcdf": "1.8.1"}
+        )
+        self.assertIn("pymc_marketing_pin_skew", pmm_low_pymc_skew)
+
+        # Clean compatible stack emits zero skew warnings.
+        compatible_notes = build_compatibility_notes(
+            {
+                "pymc": "6.4.0",
+                "pytensor": "3.3.8",
+                "pymc-extras": "0.16.0",
+                "pymc-marketing": "1.5.0",
+                "arviz": "1.3.0",
+                "h5netcdf": "1.8.1",
+            }
+        )
+        self.assertNotIn("pymc_marketing_pin_skew", compatible_notes)
+        self.assertNotIn("pymc_extras_pin_skew", compatible_notes)
+
+        # PEP 440 pre-release strings parse cleanly.
+        prerelease_notes = build_compatibility_notes(
+            {
+                "pymc": "6.5rc1",
+                "pytensor": "3.4a1",
+                "pymc-extras": "0.17.0",
+                "pymc-marketing": "1.5rc1",
+                "h5netcdf": "1.8.1",
+            }
+        )
+        self.assertIn("pymc_marketing_pin_skew", prerelease_notes)
+        self.assertIn("pymc_extras_pin_skew", prerelease_notes)
+        self.assertIn("numpy+floatX", prerelease_notes["pytensor_cast_policy"])
+
+        # Actionable Zarr major/minor-version checks.
+        zarr_v2_with_65 = build_compatibility_notes({"pymc": "6.5.0", "zarr": "2.18.0"})
+        self.assertIn("zarr_compatibility", zarr_v2_with_65)
+        zarr_v30_with_65 = build_compatibility_notes({"pymc": "6.5.0", "zarr": "3.0.8"})
+        self.assertIn("zarr_compatibility", zarr_v30_with_65)
+        zarr_v3_with_64 = build_compatibility_notes({"pymc": "6.4.0", "zarr": "3.1.0"})
+        self.assertIn("zarr_compatibility", zarr_v3_with_64)
+        zarr_v2_with_64 = build_compatibility_notes({"pymc": "6.4.0", "zarr": "2.18.0"})
+        self.assertNotIn("zarr_compatibility", zarr_v2_with_64)
+        zarr_v3_with_65 = build_compatibility_notes({"pymc": "6.5.0", "zarr": "3.1.0"})
+        self.assertNotIn("zarr_compatibility", zarr_v3_with_65)
+
+        # Remaining skew branches: marketing 1.2 vs extras 0.16, and low PyMC vs extras 0.17.
+        pmm12_extras16 = build_compatibility_notes(
+            {"pymc-marketing": "1.2.0", "pymc-extras": "0.16.0", "h5netcdf": "1.8.1"}
+        )
+        self.assertIn("pymc_marketing_pin_skew", pmm12_extras16)
+        low_pymc_extras17 = build_compatibility_notes(
+            {"pymc": "6.3.2", "pymc-extras": "0.17.0", "h5netcdf": "1.8.1"}
+        )
+        self.assertIn("pymc_extras_pin_skew", low_pymc_extras17)
+
+    def test_parse_major_minor_handles_pep440_and_invalid_inputs(self) -> None:
+        self.assertIsNone(parse_major_minor(None))
+        self.assertIsNone(parse_major_minor(""))
+        self.assertIsNone(parse_major_minor("invalid"))
+        self.assertEqual(parse_major_minor("6"), (6, 0))
+        self.assertEqual(parse_major_minor("1.5.0.post1"), (1, 5))
+        self.assertEqual(parse_major_minor("6.5.0.dev0"), (6, 5))
+        self.assertEqual(parse_major_minor("6.5rc1"), (6, 5))
+
     def test_shell_env_mutation_detector(self) -> None:
         self.assertIsNotNone(check_shell_env_mutation("pip install pymc==6.3.2"))
         self.assertIsNotNone(check_shell_env_mutation("uv add pymc-marketing"))
@@ -118,6 +232,44 @@ x = idata.posterior
         ids = {f.rule_id for f in findings}
         self.assertEqual(ids, {"PYMC001", "PYMC002", "PYMC003", "PYMC004", "ARVIZ001"})
 
+    def test_ast_flags_pymc_deprecations_and_65_removals(self) -> None:
+        clean_65 = """
+import pymc as pm
+from pymc.distributions.transforms import CholeskyCorrTransform
+
+tx_pos = CholeskyCorrTransform(4)
+tx_kw = CholeskyCorrTransform(n=4)
+"""
+        self.assertEqual(
+            analyze_python_source(clean_65, env_versions={"pymc": "6.5.0"}),
+            [],
+        )
+
+        code = """
+import pymc as pm
+from pymc.distributions.transforms import CholeskyCorrTransform
+
+tx_kw = CholeskyCorrTransform(4, upper=True)
+tx_pos = CholeskyCorrTransform(4, True)
+tx_clean = CholeskyCorrTransform(4)
+with pm.Model():
+    pm.sample(draws=10, nuts_sampler="nutpie", nuts_sampler_kwargs={}, random_seed=1)
+"""
+        findings_65 = analyze_python_source(code, env_versions={"pymc": "6.5.0"})
+        self.assertEqual([f.rule_id for f in findings_65].count("PYMC005"), 1)
+        self.assertEqual([f.rule_id for f in findings_65].count("PYMC006"), 2)
+
+        # Default (empty env_versions) enables modern PyMC 6 / 6.5 checks too.
+        findings_default = analyze_python_source(code, env_versions={})
+        self.assertEqual({f.rule_id for f in findings_default}, {"PYMC005", "PYMC006"})
+
+        # PYMC005 applies to deprecated PyMC 6.0-6.4 too; PYMC006 only triggers on 6.5+.
+        findings_64 = analyze_python_source(code, env_versions={"pymc": "6.4.0"})
+        self.assertEqual([f.rule_id for f in findings_64], ["PYMC005"])
+
+        # Pre-6.0 PyMC stays silent for both rules.
+        self.assertEqual(analyze_python_source(code, env_versions={"pymc": "5.16.0"}), [])
+
     def test_ast_flags_marketing_pitfalls(self) -> None:
         code = """
 import pymc_marketing.mlflow as pmm_mlflow
@@ -126,11 +278,41 @@ preds = pyfunc_model.predict(df, original_scale=True)
 """
         findings = analyze_python_source(
             code,
-            env_versions={"pymc-marketing": "1.2.0"},
+            env_versions={"pymc-marketing": "1.5.0"},
             enable_marketing=True,
         )
-        ids = {f.rule_id for f in findings}
-        self.assertEqual(ids, {"PMM001", "PMM002"})
+        self.assertEqual({f.rule_id for f in findings}, {"PMM001", "PMM002"})
+
+        findings_pre = analyze_python_source(
+            code,
+            env_versions={"pymc-marketing": "1.5rc1"},
+            enable_marketing=True,
+        )
+        self.assertEqual({f.rule_id for f in findings_pre}, {"PMM001", "PMM002"})
+
+        # PMM001 stays silent once pyfunc forwarding is resolved in 1.6+.
+        findings_16 = analyze_python_source(
+            code,
+            env_versions={"pymc-marketing": "1.6.0"},
+            enable_marketing=True,
+        )
+        self.assertEqual({f.rule_id for f in findings_16}, {"PMM002"})
+
+        # PMM002 stays silent when DataTree persistence (to_zarr or to_netcdf) is present.
+        for persist_call in ("idata.to_zarr('idata.zarr')", "idata.to_netcdf('idata.nc')"):
+            persisted_code = f"""
+import pymc_marketing.mlflow as pmm_mlflow
+pmm_mlflow.autolog()
+{persist_call}
+"""
+            self.assertEqual(
+                analyze_python_source(
+                    persisted_code,
+                    env_versions={"pymc-marketing": "1.5.0"},
+                    enable_marketing=True,
+                ),
+                [],
+            )
 
     def test_ast_clean_pymc6_code_has_zero_findings(self) -> None:
         clean_code = """

@@ -70,12 +70,12 @@ In PyMC 6.3.1 use `nuts={...}` for supported options rather than deprecated
 The PyMC 6.3.1/BlackJAX 1.6.2 adaptation/progress interfaces differ: check wrapper
 compatibility rather than assuming disabling progress repairs an injected keyword.
 
-For low-level [JAX adapters](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/sampling/jax.py),
-verify sign conventions with a known density: the 6.3.1 `get_jaxified_logp` flag
+For low-level [JAX adapters](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/sampling/jax.py),
+verify sign conventions with a known density: the `get_jaxified_logp` flag
 `negative_logp=True` returns log density despite the surprising name. Some assertion
 lowerings return their input without a runtime check; validate data/support before
-relying on the compiled graph. Float64 inputs alone do not repair already-created
-float32 constants. Compare density/gradients under the chosen construction policy.
+relying on the compiled graph. Under PyTensor `<=3.3` (`cast_policy="custom"`), float64 inputs alone do not repair already-created
+float32 constants; PyTensor 3.4+ defaults `cast_policy="numpy+floatX"` so Python float constants promote with floatX inputs. Compare density/gradients under the chosen construction policy.
 
 ## Budgets, diagnostics and failure diagnosis
 
@@ -137,9 +137,7 @@ initialization heuristic, not a curvature certificate.
 
 Disk-backed `ZarrTrace` can retain completed flushed chunks after interruption;
 in-memory stores are not persistent, buffered writes may be lost and restart is
-not guaranteed. Check package compatibility: PyMC 6.3.1 native Zarr backend uses
-Zarr 2 APIs, while nutpie 0.16.11 requires Zarr >=3.1. Do not override conflicting
-requirements. Choose a compatible native storage setup deliberately.
+not guaranteed. On PyMC 6.5.0+, native `ZarrTrace` targets Zarr 3 (`zarr>=3.1.0,<4`, matching `nutpie>=0.16.10`), replacing the PyMC 6.3–6.4 Zarr 2 backend. On macOS, `pm.sample()` defaults `mp_ctx` to `"spawn"` on Apple Silicon arm64 and `"forkserver"` on Intel Darwin; pass explicit `mp_ctx` only when a custom start method is required. Choose a compatible native storage setup deliberately.
 
 Preserve object-valued sampler warnings before removing nonserializable fields
 from a conversion view with `drop_warning_stat`; keep raw storage intact. Zarr fill
@@ -154,9 +152,10 @@ not; estimated ESS can fluctuate, especially for antithetic chains. Never use
 thinning to hide nonstationarity, divergences or short chains. Keep all exported
 groups aligned or explicitly export only the posterior Dataset.
 
-Sources: [sampling driver](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/sampling/mcmc.py),
-[SMC](https://github.com/pymc-devs/pymc/tree/v6.3.1/pymc/smc),
-[Zarr storage](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/backends/zarr.py),
+Sources: [sampling driver](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/sampling/mcmc.py),
+[parallel sampling](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/sampling/parallel.py),
+[SMC](https://github.com/pymc-devs/pymc/tree/v6.5.0/pymc/smc),
+[Zarr storage](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/backends/zarr.py),
 [rank diagnostics](https://doi.org/10.1214/20-BA1221),
 [Bayesian Workflow](https://users.aalto.fi/~ave/Bayesian-Workflow.pdf)
 (2026 corrected edition, §§11.3–11.5, 12.1 and Chapter 13).

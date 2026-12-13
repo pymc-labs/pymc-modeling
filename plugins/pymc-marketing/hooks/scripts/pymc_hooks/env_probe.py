@@ -9,7 +9,12 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from .adapter import NormalizedEvent, SessionStateStore, format_session_start
+from .adapter import (
+    NormalizedEvent,
+    SessionStateStore,
+    format_session_start,
+    parse_major_minor,
+)
 
 TRACKED_PACKAGES = (
     "pymc",
@@ -27,6 +32,7 @@ TRACKED_PACKAGES = (
     "jax",
     "numba",
     "h5netcdf",
+    "zarr",
 )
 
 _PROBE_SCRIPT = "\n".join(
@@ -95,20 +101,10 @@ def probe_environment(cwd: str, timeout: float = 4.0) -> tuple[str | None, dict[
     return exe, {}
 
 
-def _major_minor(version_str: str | None) -> tuple[int, int] | None:
-    if not version_str:
-        return None
-    parts = version_str.split(".")
-    try:
-        return int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
-    except ValueError:
-        return None
-
-
 def build_compatibility_notes(versions: dict[str, str]) -> dict[str, str]:
     """Return keyed API-era and compatibility notes for installed versions."""
     notes: dict[str, str] = {}
-    arviz_mm = _major_minor(versions.get("arviz"))
+    arviz_mm = parse_major_minor(versions.get("arviz"))
     if arviz_mm is not None:
         if arviz_mm >= (1, 0):
             notes["arviz_datatree"] = (
@@ -119,12 +115,58 @@ def build_compatibility_notes(versions: dict[str, str]) -> dict[str, str]:
                 "ArviZ <1.0 detected (legacy InferenceData API): verify signatures before using DataTree idioms."
             )
 
-    pymc_mm = _major_minor(versions.get("pymc"))
-    pmm_mm = _major_minor(versions.get("pymc-marketing"))
-    if pmm_mm is not None and pymc_mm is not None:
-        if pmm_mm == (1, 2) and pymc_mm >= (6, 4):
+    pymc_mm = parse_major_minor(versions.get("pymc"))
+    pytensor_mm = parse_major_minor(versions.get("pytensor"))
+    pmm_mm = parse_major_minor(versions.get("pymc-marketing"))
+    extras_mm = parse_major_minor(versions.get("pymc-extras"))
+    zarr_mm = parse_major_minor(versions.get("zarr"))
+    if pmm_mm is not None:
+        if pmm_mm == (1, 2) and (
+            (pymc_mm is not None and (pymc_mm < (6, 3) or pymc_mm >= (6, 4)))
+            or (extras_mm is not None and (extras_mm < (0, 15) or extras_mm >= (0, 16)))
+        ):
             notes["pymc_marketing_pin_skew"] = (
-                "Compatibility warning: pymc-marketing 1.2.x declares PyMC >=6.3.1,<6.4.0; inspect installed APIs carefully."
+                f"Compatibility warning: pymc-marketing {versions['pymc-marketing']} declares PyMC >=6.3.1,<6.4.0 and pymc-extras >=0.15,<0.16; inspect installed APIs carefully."
+            )
+        elif (1, 3) <= pmm_mm <= (1, 5) and (
+            (pymc_mm is not None and (pymc_mm < (6, 4) or pymc_mm >= (6, 5)))
+            or (extras_mm is not None and (extras_mm < (0, 16) or extras_mm >= (0, 17)))
+        ):
+            notes["pymc_marketing_pin_skew"] = (
+                f"Compatibility warning: pymc-marketing {versions['pymc-marketing']} declares PyMC >=6.4.0,<6.5.0 and pymc-extras >=0.16.0,<0.17.0; inspect installed APIs carefully."
+            )
+    if extras_mm is not None:
+        if (0, 16) <= extras_mm <= (0, 17) and (
+            (pymc_mm is not None and (pymc_mm < (6, 4) or pymc_mm >= (6, 5)))
+            or (pytensor_mm is not None and pytensor_mm >= (3, 4))
+        ):
+            notes["pymc_extras_pin_skew"] = (
+                f"Compatibility warning: pymc-extras {versions['pymc-extras']} declares PyMC >=6.4.0,<6.5 and PyTensor <3.4; inspect installed APIs carefully."
+            )
+        elif extras_mm <= (0, 15) and (
+            (pymc_mm is not None and pymc_mm >= (6, 4))
+            or (pytensor_mm is not None and pytensor_mm >= (3, 4))
+        ):
+            notes["pymc_extras_pin_skew"] = (
+                f"Compatibility warning: pymc-extras {versions['pymc-extras']} declares PyMC <6.4 and PyTensor <3.4; inspect installed APIs carefully."
+            )
+    if pytensor_mm is not None:
+        if pytensor_mm >= (3, 4):
+            notes["pytensor_cast_policy"] = (
+                "PyTensor 3.4+ defaults cast_policy='numpy+floatX' (Python float literals promote with floatX inputs)."
+            )
+        else:
+            notes["pytensor_cast_policy"] = (
+                "PyTensor <3.4 defaults cast_policy='custom' (Python float literals may introduce float32 intermediates)."
+            )
+    if pymc_mm is not None and zarr_mm is not None:
+        if pymc_mm >= (6, 5) and zarr_mm < (3, 1):
+            notes["zarr_compatibility"] = (
+                f"zarr {versions['zarr']} detected with PyMC {versions['pymc']}: PyMC 6.5+ native ZarrTrace requires zarr >=3.1."
+            )
+        elif (6, 0) <= pymc_mm < (6, 5) and zarr_mm >= (3, 0):
+            notes["zarr_compatibility"] = (
+                f"zarr {versions['zarr']} detected with PyMC {versions['pymc']}: PyMC 6.0-6.4 native ZarrTrace uses Zarr 2 APIs (zarr >=3 works with nutpie, not legacy ZarrTrace)."
             )
     if pymc_mm is not None and pymc_mm < (6, 0):
         notes["pymc_legacy"] = (

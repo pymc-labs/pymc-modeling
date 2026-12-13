@@ -16,6 +16,20 @@ ANTIGRAVITY_SHELL_TOOLS = {"run_command"}
 CLAUDE_WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 ANTIGRAVITY_WRITE_TOOLS = {"write_file", "edit_file"}
 
+_MAJOR_MINOR_RE = re.compile(r"^(\d+)(?:\.(\d+))?")
+
+
+def parse_major_minor(version_str: str | None) -> tuple[int, int] | None:
+    """Parse leading major.minor integers, tolerating PEP 440 pre/post/local suffixes."""
+    if not version_str:
+        return None
+    match = _MAJOR_MINOR_RE.match(version_str.strip())
+    if not match:
+        return None
+    major = int(match.group(1))
+    minor = int(match.group(2)) if match.group(2) is not None else 0
+    return major, minor
+
 
 @dataclass(frozen=True)
 class NormalizedEvent:

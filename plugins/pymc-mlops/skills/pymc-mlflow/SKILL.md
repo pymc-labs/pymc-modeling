@@ -23,8 +23,8 @@ is this skill's name; the optional integration module is
 | Use maintained PyMC-Marketing autologging or track CLV fits | [Autologging and domain-model tracking](references/marketing.md) |
 | Save/restore MMM models or log a prediction wrapper to MLflow | [MMM persistence and registry preparation](references/mmm-persistence.md) |
 
-Examples target PyMC 6/DataTree and modern ArviZ. PyMC-Marketing 1.2.0 requires
-PyMC `>=6.3.1,<6.4.0` and ArviZ `>=1.2.0,<2.0`; MLflow is a separate optional
+Examples target PyMC 6/DataTree and modern ArviZ. PyMC-Marketing `1.3–1.5` requires
+PyMC `>=6.4.0,<6.5.0`, `pymc-extras >=0.16.0,<0.17.0`, and ArviZ `>=1.2.0,<2.0` (`1.2.0` required PyMC `>=6.3.1,<6.4.0`); MLflow is a separate optional
 installation. Inspect installed versions and signatures before enabling
 integration. Do not downgrade or replace a working modeling environment just to
 use autologging. Direct MLflow tracking does not require PyMC-Marketing.
@@ -43,9 +43,13 @@ The [generic tracking example](references/tracking.md) records its verified stac
    such as `likelihood`, `draws` or `chains` with different values.
 3. **Persist actual inference.** Save a local raw DataTree before diagnostics or
    enrichment. Generic `pymc_marketing.mlflow.autolog()` does not save `idata.nc`:
-   explicitly serialize/upload it or call `log_inference_data`. Preserve the
-   groups needed by the downstream task; adding likelihoods or predictions later
-   requires saving the enriched output too.
+   explicitly serialize/upload it or call `log_inference_data`. For domain-model
+   autologging (`log_mmm`/`log_clv`/`log_bass`) and `log_inference_data` in `1.5.0+`,
+   `idata_format="netcdf" | "zarr"` defaults to `"netcdf"` and selects the persisted
+   format (`"zarr"` requires `pymc-marketing[zarr]`, with caveats on case-insensitive
+   filesystems, Zarr 3 string coordinates, and `mlflow>=3.18.0` for proxied artifact servers).
+   Preserve the groups needed by the downstream task; adding likelihoods or predictions
+   later requires saving the enriched output too.
 4. **Log diagnostics, not reassurance.** Preserve chain identities and actual
    draws. Missing/nonfinite diagnostics are unresolved, not zero. A draw-count
    threshold, run tag or attractive summary is not convergence evidence. Use
@@ -63,7 +67,7 @@ The [generic tracking example](references/tracking.md) records its verified stac
 - A posterior NetCDF file is inference output, not an executable generic PyMC
   model, preprocessing pipeline or prediction endpoint.
 - PyMC-Marketing supports native model restoration. MMM additionally has an
-  MLflow prediction wrapper, but release 1.2.0's built-in point/posterior-prediction
+  MLflow prediction wrapper, but release `1.2.0–1.5.0`'s built-in point/posterior-prediction
   route fails on an unsupported `original_scale` argument. Use the documented
   native restoration route; do not claim the wrapper is ready for serving.
   CLV tracking does not supply an equivalent CLV serving wrapper.

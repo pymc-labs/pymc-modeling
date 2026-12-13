@@ -28,7 +28,7 @@ routes above remain usable when this skill is copied independently.
 | `ImplicitFreezeWarning` | Changed ancestors and the intended predictive conditioning; choose `sample_vars`/`freeze_vars` deliberately. |
 | `UndefinedMomentException` | Missing moment/support-point implementation, not necessarily impossible inference. |
 | `TruncationError` | Truncated random generation and its numerical limits. |
-| `TraceDirectoryError` | Storage setup and recovery. |
+| `TraceDirectoryError` | Storage setup and recovery (including Zarr 3 chunked trace paths in PyMC 6.5.0+). |
 | `BlockModelAccessError` | Prohibited context access during graph construction. |
 
 Catch only failures the application can interpret, preserving causes.
@@ -37,5 +37,5 @@ serialization. Save/report warning content first; deleting the field does not
 repair the scientific cause. Configure supported sampling progress options rather
 than manipulating renderer internals.
 
-Sources: [exceptions](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/exceptions.py),
-[warning serialization helper](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/util.py).
+Sources: [exceptions](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/exceptions.py),
+[warning serialization helper](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/util.py).
