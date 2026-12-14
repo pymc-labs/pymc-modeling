@@ -19,7 +19,7 @@ print(inspect.signature(MMM.__init__))
 |---|---|---|
 | Single market/KPI, moderate channel count | Standard `MMM` (`pymc_marketing.mmm.MMM`) | Simpler geometry; verify collinearity across channels and controls. |
 | Multiple geos, brands, or product lines | Unified `MMM` (`pymc_marketing.mmm.MMM` with `dims=("geo",)` or similar; `pymc_marketing.mmm.multidimensional.MMM` is deprecated with `FutureWarning` in 1.5+) | Enables partial pooling across geos/segments via hierarchical `Prior(..., dims=...)`; inspect non-centering and group-level variance priors carefully. |
-| Upper-to-lower funnel or media interactions | Multidimensional `MMM` with explicit funnel structure, `pymc_marketing.mmm.mediation`, or `causal_graphical_model` | Avoid putting a downstream mediator (e.g., branded search) as a naive control when estimating total upper-funnel media effect. |
+| Upper-to-lower funnel or media interactions | Unified `MMM` with explicit funnel structure, `pymc_marketing.mmm.mediation`, or `dag=` / `causal_graphical_model` | Avoid putting a downstream mediator (e.g., branded search) as a naive control when estimating total upper-funnel media effect. |
 | Seasonality or drifting media efficiency | Fourier seasonality (`yearly_seasonality`) and/or HSGP time-varying intercept/media (`time_varying_intercept`, `time_varying_media`) | Keep HSGP lengthscale and amplitude priors tight enough that TVP does not absorb all static media signal. |
 
 ## Transformation and prior hygiene

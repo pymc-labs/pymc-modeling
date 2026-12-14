@@ -72,12 +72,14 @@ formulation, prior checks, inference diagnostics, or predictive criticism.
   execution does not establish macOS or accelerator support.
 - For custom Ops in PyMC sampling, use `nuts_sampler="nutpie"` only with a
   registered nopython Numba or JAX lowering (not PyTensor's GIL-bound
-  `numba.objmode` fallback). For Python/SciPy `perform` Ops without native
-  lowering, sample with `nuts_sampler="pymc"` and
-  `compile_kwargs={"mode": Mode(linker="py", optimizer="fast_run")}` unless
-  `cvm` (`backend="c"`) is measured faster with a warm C toolchain; define
-  custom `Op` classes at module top level with immutable `__props__` when
-  using parallel chains (`cores > 1`).
+  `numba.objmode` fallback). For graphs containing a Python/SciPy `perform` Op
+  without native lowering, sample with `nuts_sampler="pymc"` and
+  `compile_kwargs={"mode": Mode(linker="py", optimizer="fast_run")}`
+  (`from pytensor.compile.mode import Mode`) unless `cvm` (`backend="c"`) is
+  measured faster with a warm C toolchain—do not force `linker="py"` on pure
+  symbolic PyTensor graphs or predictive evaluation. Define custom `Op` classes
+  at module top level with immutable `__props__` when using parallel chains
+  (`cores > 1`).
 
 ### Minimal runnable graph
 

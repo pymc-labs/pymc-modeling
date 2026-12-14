@@ -2,8 +2,8 @@
 name: pymc-extras
 description: >-
   Model discrete latent variables (exact or Laplace marginalization),
-  Bayesian state-space and structural time series (including missing blocks and
-  ETS), approximate inference (Pathfinder/Laplace/DADVI/INLA), and specialized
+  Bayesian state-space and structural time series (including missing observations
+  and ETS), approximate inference (Pathfinder/Laplace/DADVI/INLA), and specialized
   distributions (DiscreteMarkovChain, JointCategorical, extreme values,
   histogram approximation) using pymc-extras extensions for PyMC 6+, plus
   Prior/Censored/Scaled factories, ModelBuilder, VIP reparameterization, and

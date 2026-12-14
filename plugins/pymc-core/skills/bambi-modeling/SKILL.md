@@ -50,9 +50,14 @@ before fitting.
    default for weak hierarchies, or test `noncentered=False` under strong group
    data). Access ArviZ 1.x `DataTree` groups via bracket syntax
    (`dt["posterior"]`, `dt["sample_stats"]["diverging"]`) and verify 0 unresolved
-   divergences, rank R-hat `< 1.01`, bulk/tail ESS `>= 400`, and estimand MCSE;
-   consult `arviz-diagnostics` for convergence failures, LOO/ELPD/Pareto-k, or
-   detailed calibration.
+   divergences, rank R-hat `< 1.01`, bulk/tail ESS `>= 400`, and estimand MCSE.
+   When adding spline (`bs`/`cr`, which are unpenalized fixed-df bases) or other
+   flexible nonlinear terms—especially inside nonlinear links or sparse groups—pass
+   `idata_kwargs={"log_likelihood": True}` (or call
+   `pm.compute_log_likelihood(dt, model=model.backend.model)`) and compare against
+   a simpler baseline via `az.loo` before keeping the added complexity. Consult
+   `arviz-diagnostics` for convergence failures, LOO/ELPD/Pareto-k, or detailed
+   calibration.
 5. **Interpret and persist on the response scale.** Run
    `model.predict(dt, kind="response", inplace=True)` inside the pipeline
    script so `posterior_predictive` is saved in `inference.nc`, and use

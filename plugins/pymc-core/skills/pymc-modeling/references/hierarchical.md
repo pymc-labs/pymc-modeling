@@ -109,7 +109,7 @@ observation dispersion differs materially across groups, model scale, shape, or
 overdispersion parameters hierarchically by group (with partial pooling so sparse
 groups borrow strength) rather than assuming one shared dispersion parameter.
 Under non-identity links (such as log or logit), separate link-scale coefficients
-from **natural-scale average marginal effects** (`dE[y | x, z, g] / dx`),
+from **natural-scale average marginal effects** (`dE[y | X, g] / dx`),
 computing derivatives draw-wise over the joint posterior before averaging within
 groups or across covariate profiles.
 

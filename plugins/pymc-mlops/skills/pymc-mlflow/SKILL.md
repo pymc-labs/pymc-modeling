@@ -105,6 +105,6 @@ controls, and do not upload PII, credentials or unapproved data. Diagnose full
 unthinned chains before making any explicitly labeled reduced-storage artifact.
 
 For model construction and predictions, use `pymc-modeling` (when `pymc-core`
-is installed); for convergence, PPCs and LOO interpretation, use
-`arviz-diagnostics` (when `pymc-core` is installed). This skill records those
-workflows; it does not replace them.
+is installed); for convergence failures, LOO/ELPD/Pareto-k, or detailed
+calibration, use `arviz-diagnostics` (when `pymc-core` is installed). This
+skill records those workflows; it does not replace them.

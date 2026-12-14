@@ -9,7 +9,7 @@
   - Varying intercept and slope (correlated): `(1 + x | group)` (uses LKJ/Cholesky or independent depending on syntax—verify `model.build(); print(model)`).
   - Uncorrelated intercept and slope: `(1 | group) + (0 + x | group)`.
   - `noncentered=True` (default) helps weakly informed groups avoid Neal's funnel; switch to `noncentered=False` if strong group-level data causes slow mixing or divergences under non-centering.
-- **Splines:** `bs(x, df=...)` or `cr(x, df=...)` via `formulae` for smooth nonlinear effects.
+- **Splines:** `bs(x, df=...)` or `cr(x, df=...)` via `formulae` add **unpenalized** fixed-df spline bases for smooth nonlinear effects. Inside nonlinear links or on sparse groups, high-df or group-varying unpenalized splines can destabilize boundary predictions and response-scale slopes; validate spline extensions against simpler baselines with `az.loo` (pass `idata_kwargs={"log_likelihood": True}` to `model.fit(...)` or call `pm.compute_log_likelihood(dt, model=model.backend.model)`).
 - **Distributional models:** Pass `bmb.Formula("y ~ x + (1 + x | group)", "alpha ~ (1 | group)")` (or `"sigma ~ x"`) to model both location and scale/shape/overdispersion as functions of predictors or groups. Common auxiliary parameter names are `sigma` (Gaussian/Student-t), `alpha` (Gamma/NegativeBinomial), and `kappa` (Beta). Always verify default links before fitting: `family="gamma"` defaults to `link={"mu": "inverse", "alpha": "log"}`, so pass `link={"mu": "log", "alpha": "log"}` explicitly when a log-mean link is intended.
 
 ## Prior Inspection and Overrides
