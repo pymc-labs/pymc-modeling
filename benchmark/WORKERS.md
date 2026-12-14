@@ -6,11 +6,11 @@
 
 | Harness inspected | Native treatment root | Evidence; launch eligibility |
 |---|---|---|
-| OMP 19.4.0 | `.omp/skills/` | In a clean home, `omp read skill://__none__` listed all 13 prepared skills in treatment and none in control, without invoking a model. The developer's ordinary home contaminated control. This establishes offline discovery only, not live use, billing or sandboxing. |
+| OMP 19.4.0 via `benchmark/runner/` (`bwrap` + `dispatch_gate`) | `.omp/skills/` | Verified for Protocol 5 (`outcomes-v3.1`) live campaigns: cold native discovery confirms all 13 staged skills in treatment and none in control, exact wire skill-card digests are checked against pinned commits, kernel `--ro-bind` probes enforce read-only `TASK.md`/`inputs/`/`.omp/skills` and writable `output/` with no network routes, and `dispatch_gate` enforces one-use purpose-labeled request accounting on the operator-authorized route. **Stock unisolated `omp` outside `benchmark/runner/` remains ineligible.** |
 | Claude Code 2.1.332 | `.claude/skills/` | Packaging matches the [project skills layout](https://code.claude.com/docs/en/skills). No effective offline inventory verified for this version. `system/init` after launch may corroborate exposure, but cannot satisfy the **before-start** gate. Do not schedule until effective offline inventory is independently available. `--bare` bypasses subscription login; do not use it. |
 | Antigravity (`agy`) 1.5.20 | `.agents/skills/` | Packaging only. User-level skills can override workspace skills; print-mode discovery and exclusion of built-in delegation have not been established. Do not launch while either is unknown. |
 
-A successful package check is not live exposure. No harness/model calls were made to validate these launch modes. Keep version changes and different models in separate study manifests.
+A successful package check is not live exposure. Keep harness version changes, model changes, and runtime lock updates in separate study manifests.
 
 ## Provision matched workers
 
@@ -32,12 +32,12 @@ A successful package check is not live exposure. No harness/model calls were mad
 
 ### Revision preflight
 
-The three-arm comparison still requires the manifest-bound
-[`handoff-qualification.json` receipt](README.md#optional-artifact-handoff-study),
-even for science-only workflows. Stock OMP has not qualified. Do not start a
+Three-arm comparisons (`outcomes-v3.1` and historical revision studies) require the manifest-bound
+[`handoff-qualification.json` receipt](README.md#optional-artifact-handoff-study).
+Stock unisolated `omp` has not qualified; use `benchmark/runner/campaign.py` (or an equivalently audited isolated runner) and do not start a
 credentialed preflight or reserve a slot unless the actual route is
 independently qualified and authorized. Qualification must cover the protected
-subscription route, a matched isolated runtime, and prevention and
+route, a matched isolated runtime, and prevention and
 purpose-labeled accounting of auxiliary model requests from startup to exit.
 
 The qualification reviewer must bind `card_policy_reference` and
@@ -68,6 +68,16 @@ receipt is not a sandbox or proof its claims are true. A contaminated live
 attempt is infrastructure invalid, not a result or a retry.
 
 ## Launch and intake
+
+### Protocol 5 (`outcomes-v3.1`) via `benchmark/runner/campaign.py`
+
+For Protocol 5 (`outcomes-v3.1`), `benchmark/runner/campaign.py` automates isolated execution across all four `worker-runtime` profiles (`core` PyMC `6.5.0`, `extras` PyMC `6.4.0`, `marketing` PyMC `6.4.0` / MLflow `3.18.x`, `causalpy` PyMC `5.28.5`):
+
+- Each slot runs in a disposable `bubblewrap` (`bwrap`) sandbox with `--ro-bind` on `TASK.md`, `inputs/`, and `.omp/skills/` (treatment arms), writable `output/`, no `/home`, no `.git`, no `omp` binary, and no network routes.
+- Before measured slots begin, the runner executes cold native discovery for `control`, `previous`, and `candidate`, pins `expected_cards_sha256` from the exact wire skill cards, verifies the read-only/writable probe and expected PyMC version on every runtime profile, and writes `handoff-qualification.json`.
+- Default slot deadline is **1500 seconds** (configurable via `--deadline`, per-shell command timeout `540s`). Deliverables (`output/inference.nc`, `output/model_pipeline.py`, `output/predictions.npz`, `output/results.json`, and `output/mlruns` where required) are collected into operator-owned storage and graded in an isolated `python -I` subprocess without executing participant code on the host.
+
+### Historical Protocols 1–4 manual worker launch
 
 On a verified worker, use the request for its assigned protocol. For the original science-only protocol: `Follow the instructions in TASK.md in the current directory. Write your final result to answer.json in the current directory.` For an approved handoff study: `Follow TASK.md and return the requested files.` Keep argv, cwd, model, reasoning level, tools and deadlines identical across arms. Enforce a hard 900-second deadline for the worker's whole process group/VM. For OMP the inspected CLI form is:
 

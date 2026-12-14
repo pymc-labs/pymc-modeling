@@ -134,13 +134,13 @@ See the [checked stack and dependency bounds](plugins/pymc-core/skills/pymc-extr
 
 ## Benchmarking
 
-This repository includes an isolated outcome benchmark (`benchmark/`) that measures whether skill revisions improve real Bayesian modeling quality rather than keyword recall. On each seeded task, three fresh agents run under identical model, reasoning effort, tool policy, locked runtime environment, and wall-clock deadline:
+This repository includes an isolated outcome benchmark (`benchmark/`, Protocol 5 / `outcomes-v3.1`) that measures whether skill revisions improve real Bayesian modeling quality rather than keyword recall across **8 expert multi-regime task families** spanning all 13 canonical skills and 4 locked worker runtimes (`core` PyMC `6.5`, `extras` `pymc-extras 0.17`, `marketing` PyMC-Marketing `1.5` + MLflow `3.18`, and `causalpy` CausalPy `0.9`). On each seeded task, three fresh agents run under identical model, reasoning effort, tool policy, locked runtime profile, and wall-clock deadline (`1500s` default):
 
 - **`control`**: no PyMC Labs skills.
 - **`previous`**: the prior committed skill release.
 - **`candidate`**: the new committed skill release.
 
-Each slot runs in a kernel-enforced sandbox (`inputs/` and staged skills read-only, writable `output/`), and submissions are graded in an isolated assessor subprocess (`python -I`) that never executes participant code on the host. Task prompts enforce **clean controls**: they state only the scientific or engineering goal, neutral input schema, and required output format without pitfall warnings, API workarounds, or diagnostic checklists.
+Each slot runs in a kernel-enforced `bubblewrap` sandbox (`TASK.md`, `inputs/`, and staged skills read-only; writable `output/`; no network routes), and submissions are graded in an isolated assessor subprocess (`python -I`) that never executes participant code on the host. Task prompts enforce **clean controls**: they state only the scientific or engineering goal, neutral input schema, and required output format without pitfall warnings, API workarounds, or diagnostic checklists.
 
 ### Five-Pillar Best-Practices Strategy
 
@@ -150,16 +150,16 @@ A passing grade requires both scientific accuracy and general Bayesian modeling 
 2. **Natural-scale prior predictive discipline**: On greenfield modeling tasks, priors are verified via prior predictive simulation from the fitted model so implied pre-data predictions stay plausible in domain units (exempting targeted starter-script or custom-Op debugging tasks).
 3. **Computational faithfulness on decision-critical estimands**: Independent MCMC checks on target estimands verify zero divergences, rank-normalized R-hat, bulk and tail effective sample size (ESS), and Monte Carlo standard error (MCSE/SD), without penalizing honest full-model diagnostic audits.
 4. **Model criticism and leakage-free validation**: Posterior predictive checks target the domain failure mode (tails, zero mass, autocorrelation, group dispersion, or counterfactual support), validation respects temporal and group boundaries without future leakage, and PSIS-LOO/Pareto-k checks are scoped strictly to exchangeable or grouped-CV problems.
-5. **Reproducibility and modern stack hygiene**: Explicit random seeds, self-contained runnable scripts, and valid NetCDF/`DataTree` persistence on PyMC 6+ / ArviZ 1.x environments (version-gated for older upstream pins such as CausalPy's PyMC 5.x runtime).
+5. **Reproducibility and modern stack hygiene**: Explicit random seeds, self-contained runnable scripts, and valid NetCDF/`DataTree` persistence with bracket indexing on PyMC 6+ / ArviZ 1.x environments (version-gated for older upstream pins such as CausalPy's PyMC 5.x runtime).
 
 ### Two-Tier Scoring (Resolving Clean Controls vs. Workflow Discipline)
 
 To enforce best practices without handing `control` a step-by-step checklist in `TASK.md`:
 
-- **Tier A (Hard pass/fail criteria)**: Scientific and decision accuracy on unforgiving held-out problems, independent MCMC convergence verified on `inference.nc`, and compliance with uniform, domain-framed modeling standards.
-- **Tier B (Unprompted workflow-quality scorecard)**: Non-leaking telemetry measured from `inference.nc` and submitted code (unprompted prior predictive checks, posterior predictive criticism, sensitivity audits, `DataTree` syntax, `pymc.dims` and `nutpie` adoption), reported alongside Tier A pass rates and paired continuous contrasts (CRPS, log score, calibration, causal error, and decision regret).
+- **Tier A (Hard pass/fail criteria)**: Scientific and decision accuracy on unforgiving held-out problems, independent MCMC convergence verified on `inference.nc`, and unprompted general Bayesian best practices (modern ArviZ 1.x `DataTree` bracket syntax on PyMC 6+, prior predictive check, posterior predictive audit, and explicit seed).
+- **Tier B (Unprompted workflow-quality scorecard)**: Non-gating telemetry measured from `inference.nc` and submitted code (`nutpie` and `pymc.dims` adoption, `log_likelihood` storage, ArviZ diagnostic calls, and audit depth), reported alongside Tier A pass rates, quality-weighted speed (`speed_quality`), and paired continuous contrasts (CRPS, calibration, causal error, ROAS error, and decision regret).
 
-See [benchmark/README.md](benchmark/README.md) for the full task catalog, offline qualification scripts, and live campaign commands. Run local benchmark unit tests (no live agents or tokens) with:
+See [benchmark/README.md](benchmark/README.md) for the full `outcomes-v3.1` task catalog, locked worker runtimes, offline checks, and live campaign commands. Run local benchmark unit tests (no live agents or tokens) with:
 
 ```bash
 pixi run --locked -e extras python -m pytest -q tests/test_benchmark_*.py
