@@ -13,10 +13,13 @@ import numpy as np
 import pytest
 from scipy.integrate import cumulative_trapezoid
 
-from benchmark.core import _pool_case
-from benchmark.group_handoff import check
-from benchmark.handoff import assess, materials
-from benchmark.study import casefiles
+pytest.importorskip("pymc")
+pytest.importorskip("xarray")
+
+from benchmark.core import _pool_case  # noqa: E402
+from benchmark.group_handoff import check  # noqa: E402
+from benchmark.handoff import assess, materials  # noqa: E402
+from benchmark.study import casefiles  # noqa: E402
 
 # H1: plan seed 0, (pymc-modeling, pymc-mlflow), three repeats.
 GROUP_SEEDS = (7229265987085887411, 2797566070375923040, 5380749594200711087)

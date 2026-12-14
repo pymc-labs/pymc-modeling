@@ -145,6 +145,10 @@ def test_dispatch_gate_admits_protocol_5_grant_and_rejects_replay(
 def test_readonly_bwrap_sandbox_blocks_input_and_skill_writes_allows_output(
     tmp_path, profile
 ):
+    try:
+        sandbox.find_bwrap()
+    except FileNotFoundError:
+        pytest.skip("bubblewrap (bwrap) not installed")
     prefix = RUNTIME_ROOT / ".pixi/envs" / profile
     if not (prefix / "bin/python").is_file():
         pytest.skip(f"locked worker-runtime {profile} environment not present locally")

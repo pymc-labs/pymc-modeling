@@ -45,6 +45,7 @@ def test_frozen_exports_and_original_grades(tmp_path):
 
 
 def test_controller_keeps_both_endpoints_and_pair_denominators(tmp_path, monkeypatch):
+    pytest.importorskip("pymc")
     from contextlib import contextmanager
 
     scratch = handoff.tempfile.TemporaryDirectory

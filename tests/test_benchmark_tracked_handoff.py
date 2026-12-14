@@ -48,6 +48,7 @@ def tracking_payload(case, run_id=None):
 
 @pytest.mark.parametrize("seed", ELIGIBLE_SEEDS)
 def test_clean_consumer_predicts_from_transferred_synthetic_draws(tmp_path, seed):
+    pytest.importorskip("pymc")
     case = _case(seed)
     handoff = tmp_path / "handoff.json"
     handoff.write_text(json.dumps(tracking_payload(case)))
@@ -57,6 +58,7 @@ def test_clean_consumer_predicts_from_transferred_synthetic_draws(tmp_path, seed
 
 
 def test_clean_consumer_does_not_import_checkout_shadow(tmp_path, monkeypatch):
+    pytest.importorskip("pymc")
     checkout = tmp_path / "checkout"
     worker_package = checkout / "benchmark"
     shutil.copytree(

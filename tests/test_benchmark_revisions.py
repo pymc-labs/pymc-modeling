@@ -580,6 +580,7 @@ def test_preflight_and_report_keep_contrasts_known_independently(tmp_path, plan)
 
 
 def test_joint_tracking_distinguishes_usable_handoff_from_abstention(tmp_path, plan):
+    pytest.importorskip("pymc")
     run = tmp_path / "private"
     task = "pymc-mlflow"
     manifest = plan(run, [task], 2)

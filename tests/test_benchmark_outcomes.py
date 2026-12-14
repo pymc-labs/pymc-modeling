@@ -10,12 +10,21 @@ import zipfile
 from pathlib import Path
 
 import numpy as np
-import xarray as xr
+import pytest
 
-from benchmark import best_practices as bp
-from benchmark import exposure, outcomes, revisions, study
-from benchmark.runner import campaign
-from benchmark.tasks import hsgp_scale, marketing_choice_clv, mlops_restoration
+pytest.importorskip("arviz")
+pytest.importorskip("h5netcdf")
+pytest.importorskip("zarr")
+xr = pytest.importorskip("xarray")
+
+from benchmark import best_practices as bp  # noqa: E402
+from benchmark import exposure, outcomes, revisions, study  # noqa: E402
+from benchmark.runner import campaign  # noqa: E402
+from benchmark.tasks import (  # noqa: E402
+    hsgp_scale,
+    marketing_choice_clv,
+    mlops_restoration,
+)
 
 
 def _write_valid_datatree(
