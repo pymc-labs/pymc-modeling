@@ -17,6 +17,9 @@ is this skill's name; the optional integration module is
 
 ## Choose the integration
 
+Read only the 1 reference file directly needed for the task; do not exhaustively
+read sibling references:
+
 | Need | Reference |
 |---|---|
 | Track ordinary PyMC models without installing PyMC-Marketing | [Manual tracking and DataTree artifacts](references/tracking.md) |
@@ -27,17 +30,9 @@ Examples target PyMC 6/DataTree and modern ArviZ. PyMC-Marketing `1.3–1.5` req
 PyMC `>=6.4.0,<6.5.0`, `pymc-extras >=0.16.0,<0.17.0`, and ArviZ `>=1.2.0,<2.0` (`1.2.0` required PyMC `>=6.3.1,<6.4.0`); MLflow is a separate optional
 installation. Inspect installed versions and signatures before enabling
 integration. Do not downgrade or replace a working modeling environment just to
-use autologging. Direct MLflow tracking does not require PyMC-Marketing.
-
-For **new custom models**, prefer `pymc.dims` distributions and named operations
-when installed versions support the required workflow. Never rewrite an existing
-fitted model for tracking. Retain ordinary PyMC for established models or concrete
-compatibility limitations and state why; preserve package-managed MMM/CLV APIs.
-Dimension names govern broadcasting, not coordinate-value alignment: align inputs
-yourself and make tensor conversion and axis order explicit at ordinary-tensor
-boundaries.
-
-The [generic tracking example](references/tracking.md) records its target stack and compatibility limits.
+use autologging. Never rewrite an existing fitted model for tracking, and
+preserve package-managed MMM/CLV APIs. Direct MLflow tracking does not require
+PyMC-Marketing.
 
 ## Preserve the fit before interpreting it
 
@@ -49,19 +44,28 @@ The [generic tracking example](references/tracking.md) records its target stack 
    mark failed runs. Log configuration before expensive work. MLflow parameters
    cannot change within a run; do not overwrite integration-owned parameters
    such as `likelihood`, `draws` or `chains` with different values.
-3. **Persist actual inference.** Save a local raw DataTree before diagnostics or
-   enrichment. Generic `pymc_marketing.mlflow.autolog()` does not save `idata.nc`:
-   explicitly serialize/upload it or call `log_inference_data`. For domain-model
-   autologging (`log_mmm`/`log_clv`/`log_bass`) and `log_inference_data` in `1.5.0+`,
-   `idata_format="netcdf" | "zarr"` defaults to `"netcdf"` and selects the persisted
-   format (`"zarr"` requires `pymc-marketing[zarr]`, with caveats on case-insensitive
+3. **Persist actual self-auditing inference.** Save a local raw DataTree (e.g.,
+   `inference.nc`) from genuine MCMC (4+ chains with `sample_stats`, never
+   ad-hoc quadrature or hand-rolled SciPy substitutes) before diagnostics or
+   enrichment. Generic `pymc_marketing.mlflow.autolog()` does not save its
+   upstream MLflow root artifact `idata.nc`: explicitly serialize/upload your
+   local file or call `log_inference_data(dt, save_file=...)`. For domain-model
+   autologging (`autolog(log_mmm=..., log_clv=..., log_bass=..., idata_format=...)`)
+   in `1.5.0+`, `idata_format="netcdf" | "zarr"` defaults to `"netcdf"` and selects
+   the persisted format (`"zarr"` requires `pymc-marketing[zarr]`, with caveats on case-insensitive
    filesystems, Zarr 3 string coordinates, and `mlflow>=3.18.0` for proxied artifact servers).
-   Preserve the groups needed by the downstream task; adding likelihoods or predictions
-   later requires saving the enriched output too.
+   Generate prior predictive and posterior predictive checks inside the reproducible
+   pipeline script and persist `prior_predictive` and `posterior_predictive` groups
+   into the saved DataTree (not only in throwaway commands); adding likelihoods or
+   predictions later requires saving the enriched output too.
 4. **Log diagnostics, not reassurance.** Preserve chain identities and actual
-   draws. Missing/nonfinite diagnostics are unresolved, not zero. A draw-count
-   threshold, run tag or attractive summary is not convergence evidence. Use
-   `arviz-diagnostics` for computation, predictive checks and reliable comparison.
+   draws. On PyMC 6+ / ArviZ 1.x, `mmm.idata` and saved `inference.nc` archives
+   are `xarray.DataTree` objects: access groups with bracket indexing
+   (`mmm.idata["posterior"]`, `mmm.idata["sample_stats"]["diverging"]`,
+   `dt["posterior"]`) rather than legacy attribute access. Missing/nonfinite
+   diagnostics are unresolved, not zero. A draw-count threshold, run tag or
+   attractive summary is not convergence evidence. Consult `arviz-diagnostics`
+   for convergence failures, LOO/ELPD/Pareto-k, or detailed calibration.
 5. **Retrieve and check.** Download artifacts through MLflow to local paths,
    reopen the DataTree, and check groups, coordinates and required variables.
    A remote artifact URI is not a local NetCDF filename.
@@ -74,10 +78,11 @@ The [generic tracking example](references/tracking.md) records its target stack 
 
 - A posterior NetCDF file is inference output, not an executable generic PyMC
   model, preprocessing pipeline or prediction endpoint.
-- PyMC-Marketing supports native model restoration. MMM additionally has an
-  MLflow prediction wrapper, but release `1.2.0–1.5.0`'s built-in point/posterior-prediction
-  route fails on an unsupported `original_scale` argument. Use the documented
-  native restoration route; do not claim the wrapper is ready for serving.
+- PyMC-Marketing supports native model restoration (`mmm.save(...)` /
+  `MMM.load(...)`). MMM additionally has an MLflow prediction wrapper, but
+  release `1.2.0–1.5.0`'s built-in point/posterior-prediction route fails on an
+  unsupported `original_scale` argument. Prefer native `MMM.load(...)`
+  restoration; do not claim the `pyfunc` wrapper is ready for serving.
   CLV tracking does not supply an equivalent CLV serving wrapper.
 - A `runs:/` URI addresses a run artifact; a `models:/` URI addresses a registered
   model. Logging or registering either does not deploy a service. Validate the
@@ -94,12 +99,12 @@ when `pymc-core` is installed.
 Enable autologging once per process, not repeatedly in a notebook loop.
 
 Keep tracking databases, posterior files and raw data out of source control.
-Artifacts and autologged dataset inputs can contain observed values, predictors
-and identifying coordinates; use authorized storage and access controls. Do not
-upload credentials or unapproved data. Diagnose full unthinned chains before
-making any explicitly labeled reduced-storage artifact.
+Artifacts and autologged dataset inputs can contain PII, observed values,
+predictors and identifying coordinates; use authorized storage and access
+controls, and do not upload PII, credentials or unapproved data. Diagnose full
+unthinned chains before making any explicitly labeled reduced-storage artifact.
 
 For model construction and predictions, use `pymc-modeling` (when `pymc-core`
-is installed); for convergence, PPCs and LOO interpretation, use
-`arviz-diagnostics` (when `pymc-core` is installed). This skill records those
-workflows; it does not replace them.
+is installed); for convergence failures, LOO/ELPD/Pareto-k, or detailed
+calibration, use `arviz-diagnostics` (when `pymc-core` is installed). This
+skill records those workflows; it does not replace them.

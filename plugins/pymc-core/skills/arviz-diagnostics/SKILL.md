@@ -1,37 +1,47 @@
 ---
 name: arviz-diagnostics
 description: >-
-  Diagnose existing Bayesian inference output and evaluate fitted predictions
-  with modern ArviZ DataTree summaries, divergences, rank R-hat, ESS and Monte
-  Carlo precision. Use for posterior predictive checks, calibration, LOO/ELPD,
-  Pareto k, stacking, grouped or temporal validation, survival diagnostics and
-  Bayes-factor interpretation.
+  Audit existing Bayesian inference output, troubleshoot convergence failures,
+  and run formal model comparison or calibration checks with modern ArviZ
+  DataTree workflows. Use for LOO/ELPD, Pareto k, stacking, grouped or temporal
+  validation, survival diagnostics, Bayes-factor interpretation, and detailed
+  PPC/MCSE audits—skip when a primary modeling skill's built-in MCMC and PPC
+  checklist suffices.
 ---
 
 # ArviZ diagnostics
 
 Assess computational health, predictive adequacy and scientific validity
-separately, matching each check to the claim it can support.
+separately, matching each check to the claim it can support. Never rewrite an
+existing fitted model just to diagnose it, and preserve package-managed MMM/CLV
+APIs.
 
-For **new custom models**, prefer `pymc.dims` distributions and named operations
-when installed versions support the required workflow. Never rewrite an existing
-fitted model just to diagnose it; retain ordinary PyMC for established models or
-concrete compatibility limitations, stating the reason. Preserve package-managed
-MMM/CLV APIs. Dimension names guide broadcasting, not coordinate-value alignment:
-align input rows yourself, and make tensor conversion and axis order explicit
-at ordinary-tensor boundaries.
+## Quick ArviZ 1.x DataTree checks
+
+```python
+divergences = dt["sample_stats"]["diverging"].sum("draw")
+summary = az.summary(dt, var_names=[...], ci_prob=0.89, ci_kind="eti")
+# Compute pointwise log-likelihood before LOO (ArviZ 1.x removes WAIC):
+pm.compute_log_likelihood(dt, model=model)
+loo = az.loo(dt)  # inspect Pareto k before comparing ELPD
+```
+
+(On legacy ArviZ `0.x` `InferenceData`, e.g., CausalPy `0.9.x`, groups are
+accessed via attributes such as `.sample_stats` / `.posterior`.)
 
 ## Workflow
 
 1. **Identify the target and output.** Establish the model, observations,
    algorithm, independent chains, warmup and retained draws. A `posterior` group
    does not prove that draws came from MCMC; an observation-free model samples a
-   prior target. Preserve chains and draw order, and save inference before costly
+   prior target. For reportable `inference.nc` archives, verify draws come from
+   genuine MCMC (4+ chains with `sample_stats`), not synthetic DataTrees from
+   ad-hoc quadrature or hand-rolled SciPy samplers. Preserve chains and draw order, and save inference before costly
    postprocessing. Establish whether this is exploratory output or intended to
    support reportable inference: a rough fit may guide debugging without being
    accepted as an accurate posterior.
-2. **Check exploration and precision.** Access `idata["posterior"]` and
-   `idata["sample_stats"]`. Count HMC divergences by chain; inspect rank-normalized
+2. **Check exploration and precision.** Access `dt["posterior"]` and
+   `dt["sample_stats"]`. Count HMC divergences by chain; inspect rank-normalized
    split R-hat, bulk/tail ESS and MCSE for the actual estimands, including relevant
    latent coordinates. R-hat below 1.01 and ESS above 400 are screening heuristics,
    not guarantees; choose precision requirements in scientific units.
@@ -43,8 +53,12 @@ at ordinary-tensor boundaries.
    constraints, identifiability and parameterization. Non-centering often helps
    weakly informed hierarchies; centering can suit strong data. Higher
    `target_accept`, thinning or dropping bad chains cannot certify a repair.
-5. **Criticize predictions separately.** Generate replicated observations and
-   inspect task-relevant discrepancies, conditional calibration and uncertainty.
+5. **Criticize predictions separately.** Generate replicated observations inside
+   the reproducible pipeline script and persist `prior_predictive` and
+   `posterior_predictive` groups into the saved `inference.nc` DataTree (e.g., via
+   `pm.sample_posterior_predictive(..., extend_inferencedata=True)` or group
+   assignment) rather than leaving checks in throwaway interactive commands.
+   Inspect task-relevant discrepancies, conditional calibration and uncertainty.
    Distinguish latent means from noisy new observations. In-sample PPCs are not
    held-out predictive validation.
 6. **Evaluate the declared prediction target.** Compute pointwise log likelihood
@@ -61,6 +75,10 @@ at ordinary-tensor boundaries.
    the inference to the decision maker without inventing their preferences.
 
 ## References
+
+Read only the 1 reference file directly needed for the task (skip references
+when the standard checklist above suffices); do not exhaustively read sibling
+skills:
 
 - [Diagnostics and predictive checks](references/diagnostics.md) — a complete
   diagnostic example, DataTree APIs, interval/MCSE semantics, plots, regression,

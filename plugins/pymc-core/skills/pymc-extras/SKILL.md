@@ -1,12 +1,13 @@
 ---
 name: pymc-extras
 description: >-
-  Use pymc-extras extensions for PyMC 6+ models: exact discrete/conjugate and
-  Laplace marginalization, Pathfinder/Laplace/DADVI/INLA approximate inference,
-  Bayesian state-space and ETS models, specialized distributions
-  (DiscreteMarkovChain, JointCategorical, extreme values, histogram
-  approximation), Prior/Censored/Scaled factories, ModelBuilder, VIP
-  reparameterization, and prior_from_idata posterior transfer.
+  Model discrete latent variables (exact or Laplace marginalization),
+  Bayesian state-space and structural time series (including missing observations
+  and ETS), approximate inference (Pathfinder/Laplace/DADVI/INLA), and specialized
+  distributions (DiscreteMarkovChain, JointCategorical, extreme values,
+  histogram approximation) using pymc-extras extensions for PyMC 6+, plus
+  Prior/Censored/Scaled factories, ModelBuilder, VIP reparameterization, and
+  prior_from_idata posterior transfer.
 ---
 
 # PyMC Extras
@@ -17,16 +18,20 @@ algorithm, state-space implementation, or model-building interface the task
 needs. Prefer its maintained algorithms to bespoke Kalman filters, Markov-chain
 log densities, or optimizer wrappers; keep ordinary models in core `pymc`.
 
-## Resolve compatibility first
+## Resolve compatibility & quick patterns
 
 Check installed versions and signatures before selecting an API—especially
 because downstream packages (such as `pymc-marketing`) may pin an earlier PyMC
 or `pymc-extras` minor release. Never override dependency pins or mutate a
 working environment merely to load this skill.
 
-Start with [feature selection, checked stack, and compatibility](references/pymc-extras.md).
+- **Exact discrete / Laplace marginalization:** `marginal_model = pmx.marginalize(model, [discrete_rv])` (or `laplace_approx={rv: Q}` for approximate Gaussian integration) lets continuous samplers like `nuts_sampler="nutpie"` sample the continuous posterior; recover marginalized latent states via `pmx.marginal.recover(...)` before interpreting them or making same-unit predictions.
 
 ## Choose the focused reference
+
+Read only the 1–2 reference files directly needed for the task; do not
+exhaustively read sibling references or `references/pymc-extras.md` unless you
+need compatibility bounds or routing help:
 
 | When working on | Reference |
 |---|---|
@@ -50,5 +55,8 @@ Start with [feature selection, checked stack, and compatibility](references/pymc
    `prior_from_idata`).
 4. Recover marginalized latent variables before interpreting them or making
    same-unit predictions.
-5. Diagnose every posterior supporting reportable inference with
-   `arviz-diagnostics`.
+5. Access ArviZ 1.x `DataTree` groups via bracket indexing (`dt["posterior"]`,
+   `dt["sample_stats"]["diverging"]`) and verify 0 unresolved divergences, rank
+   R-hat `< 1.01`, bulk/tail ESS `>= 400`, and estimand MCSE on every posterior
+   supporting reportable inference; consult `arviz-diagnostics` for convergence
+   failures, LOO/ELPD/Pareto-k, or detailed calibration.

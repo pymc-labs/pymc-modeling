@@ -242,6 +242,27 @@ a real differentiable Op; do not substitute zero gradients.
 `FAST_RUN` may select a configured Numba linker rather than CVM. Check the
 actual linker and import its registration module before compilation.
 
+### Choosing a sampler and compilation mode for a custom Op
+
+| Custom Op lowering | Recommended PyMC sampling path | Notes and hazards |
+|---|---|---|
+| Registered nopython `@numba_funcify.register` | `nuts_sampler="nutpie"` (`backend="numba"`) | Verify nopython execution; PyTensor's automatic `numba.objmode` fallback wraps `op.perform` under the GIL (emitting a `UserWarning`) and is unsuitable for multi-threaded Rust `nutpie` sampling. |
+| Registered float64 `@jax_funcify.register` | `nuts_sampler="nutpie"` (`backend="jax"`) | Confirm `jax_enable_x64` and derivative parity before sampling. |
+| Python/SciPy `perform` Op (no native lowering) | `nuts_sampler="pymc"` with `compile_kwargs={"mode": Mode(linker="py", optimizer="fast_run")}` (`from pytensor.compile.mode import Mode`) | PyMC 6's `backend="c"` selects `cvm` (`Mode(linker="cvm", optimizer="fast_run")`), which runs Python `perform` while invoking `g++` on surrounding Ops. Use `linker="py"` only for graphs containing an unlowered Python-`perform` `Op` when a warm C toolchain is absent or C compile time dominates (do not force `linker="py"` on pure symbolic PyTensor graphs or predictive sampling where `FAST_RUN`/`cvm` or `nutpie` is faster); use `cvm` only when measured faster with a working warm C toolchain. |
+
+When sampling a custom `Op` with parallel chains (`cores > 1`), define the `Op`
+subclass at **module top level** (not inside a function or closure) with
+immutable `__props__` so `cloudpickle` serialization succeeds under `spawn` or
+`forkserver` multiprocessing (`macOS`/Windows). Prevent BLAS thread
+oversubscription inside SciPy calls: `pm.sample`'s `blas_cores` is a **total**
+budget across workers (`blas_cores="auto"` or `blas_cores=cores` gives 1 thread
+per worker under `spawn`/`forkserver`, whereas `blas_cores=1` with `cores > 1`
+floors `1 // cores` to `0`), and `blas_cores` is ignored under `mp_ctx="fork"`
+(where `OMP_NUM_THREADS=1` and `OPENBLAS_NUM_THREADS=1` set before importing
+NumPy/SciPy cap per-worker threads). Run a short pilot on the target `mp_ctx`
+and execution mode (including `verify_grad` / weighted VJP checks) before
+scaling draws.
+
 Enable only the implemented optional lowering:
 
 ```python

@@ -29,8 +29,21 @@ running code.
      macro seasonality): **adjust for it** to block backdoor bias.
    - **Mediator** (caused by media and causes sales, e.g., TV -> branded search
      -> conversions): **do not naively control for it** when estimating total
-     effect of the upstream channel; model the funnel structure explicitly or
-     estimate direct vs indirect effects separately.
+     effect of the upstream channel. Choose the structural strategy to match the
+     estimand:
+     - *Total causal effect / ROAS / budget optimization:* omit the mediator
+       from the outcome regression when only total effects are needed, or fit a
+       joint structural mediation system (`media -> mediator`,
+       `media + mediator -> outcome`) and propagate `do(spend)` through **both**
+       direct and mediated paths (never hold the mediator fixed).
+     - *Ex-ante interventional forecasting (future mediator unobserved):*
+       simulate or marginalize future mediator draws forward from
+       `media -> mediator` into `media + mediator -> outcome` under planned
+       spend.
+     - *Ex-post / nowcast conditional forecasting (mediator genuinely observed
+       at prediction time):* condition on the observed mediator in the outcome
+       equation, while noting that unmeasured mediator-outcome confounding
+       remains an identification threat.
    - **Collider** (caused by both spend and sales, or post-outcome selection):
      **never condition on it**, as conditioning opens a spurious backdoor path.
 3. **Treat causal discovery (`TBFPC`) as exploratory evidence, not ground truth.**
@@ -58,5 +71,8 @@ running code.
 5. **Triangulate with experiments** whenever making high-stakes budget shifts.
 
 ## References
+
+Read the reference only if you need detailed `CausalGraphicalModel` or `TBFPC`
+implementation examples:
 
 - [Causal DAGs, TBFPC discovery, and marketing endogeneity](references/causal-marketing.md)

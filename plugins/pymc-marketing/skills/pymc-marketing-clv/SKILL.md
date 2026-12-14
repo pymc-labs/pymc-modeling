@@ -43,19 +43,30 @@ mutate the consuming environment without user confirmation.
    model with `GammaGammaModel`, compute the empirical correlation between
    `frequency` and `monetary_value` (only `frequency > 0`, `monetary_value > 0`).
    Strong correlation violates standard Gamma-Gamma independence.
-4. **Fit and diagnose.** Prefer MCMC (`method="mcmc"`, `random_seed=...`) for
-   reportable uncertainty; use MAP (`method="map"`) only for fast exploratory
-   prototyping or large-N sanity checks and label it explicitly as point-only.
-   Inspect divergences, rank R-hat, bulk/tail ESS, and trace plots (using
-   `arviz-diagnostics` when `pymc-core` is installed).
-5. **Validate on holdout.** Compare posterior predictive holdout purchases and
-   cohort retention curves against observed holdout totals and frequency
-   buckets.
+4. **Fit and diagnose.** Prefer genuine MCMC (`method="mcmc"`,
+   `nuts_sampler="nutpie"` when installed and compatible, 4+ chains, explicit
+   `random_seed`, preserving `sample_stats`) for reportable uncertainty rather
+   than substituting ad-hoc quadrature or hand-rolled SciPy samplers; use MAP
+   (`method="map"`) only for fast exploratory prototyping or large-N sanity
+   checks and label it explicitly as point-only. Access ArviZ 1.x `DataTree`
+   groups via bracket indexing (`dt["posterior"]`, `dt["sample_stats"]["diverging"]`)
+   and verify 0 unresolved divergences, rank R-hat `< 1.01`, bulk/tail ESS
+   `>= 400`, and estimand MCSE; consult `arviz-diagnostics` for convergence
+   failures, LOO/ELPD/Pareto-k, or detailed calibration.
+5. **Validate on holdout and persist predictive checks.** Run prior predictive
+   and posterior predictive checks inside the reproducible pipeline script and
+   persist `prior_predictive` and `posterior_predictive` groups into the saved
+   `inference.nc` DataTree (not only in throwaway commands); compare posterior
+   predictive holdout purchases and cohort retention curves against observed
+   holdout totals and frequency buckets.
 6. **Report CLV honestly.** State discount rate, prediction horizon, cohort
    definition, and full posterior credible intervals for individual and
    cohort-level expected purchases, probability alive, and CLV.
 
 ## References
+
+Read only the 1 reference file directly needed for the task; do not exhaustively
+read sibling references:
 
 - [Non-contractual BTYD & Gamma-Gamma workflows](references/btyd-models.md)
 - [Contractual sBG retention & Bass diffusion](references/contractual-and-diffusion.md)

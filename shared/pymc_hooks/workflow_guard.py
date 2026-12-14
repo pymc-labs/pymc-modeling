@@ -80,7 +80,10 @@ def run_stop_guard(
     # Strict loop protection on both harnesses
     if event.continuation_active:
         return {}
-    if event.termination_reason and event.termination_reason not in ("", "NO_TOOL_CALL"):
+    if event.termination_reason and event.termination_reason not in (
+        "",
+        "NO_TOOL_CALL",
+    ):
         return {}
 
     state = store.load()
@@ -108,7 +111,7 @@ def run_stop_guard(
         reason = (
             "[pymc-plugin workflow-guard] An MCMC/model fit ran without observed diagnostic checks. "
             "Before concluding, inspect divergences, rank-normalized R-hat, bulk/tail ESS, and MCSE "
-            '(from `idata["sample_stats"]` and `idata["posterior"]`, per `arviz-diagnostics`), '
+            '(from `dt["sample_stats"]` and `dt["posterior"]`, per `arviz-diagnostics`), '
             "or explicitly state that the run is exploratory."
         )
 

@@ -12,7 +12,7 @@ You independently audit fitted Bayesian inference outputs without modifying mode
 
 1. **Verify target & provenance:** Confirm file paths, groups present in the `xarray.DataTree` (`posterior`, `sample_stats`, `prior_predictive`, `posterior_predictive`, `log_likelihood`), chain count, draws, and whether the run is exploratory or reportable.
 2. **Computational checks (read-only Python inspection):**
-   - Divergences per chain and total (`idata["sample_stats"]["diverging"]`).
+   - Divergences per chain and total (`dt["sample_stats"]["diverging"]`).
    - Max rank-normalized split R-hat, min bulk ESS, min tail ESS, and MCSE relative to estimand scale.
    - E-BFMI per chain; flag missing or non-finite diagnostics as unresolved (never zero).
 3. **Predictive & comparison checks (when groups exist):**

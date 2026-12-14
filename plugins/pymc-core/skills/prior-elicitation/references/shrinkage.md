@@ -153,8 +153,14 @@ multilevel broadcasting semantics; do not infer them from the symmetric example.
   `intercept_native=alpha-dot(beta_native,predictor_center)`. The native intercept
   may extrapolate outside meaningful profiles; alpha at the centers may be more useful.
 - Compare reasonable sparsity, slab, scale and allocation assumptions while holding
-  the observation model and target fixed. Large shrinkage can reflect the prior,
-  correlated predictors or weak information, not demonstrated irrelevance.
+  the observation model and target fixed. Comparing only nearby regularized
+  horseshoe or R2D2 tuning constants tests local hyperparameter stability, not
+  whether shrinkage itself drives the posterior: in `p ~ n` or strongly
+  correlated designs, include a plausible non-sparse weakly informative baseline
+  (such as a Gaussian/Ridge prior of comparable marginal predictor scale) and
+  report parameter and predictive sensitivity separately. Large shrinkage can
+  reflect the prior, correlated predictors or weak information, not demonstrated
+  irrelevance.
 - Separate latent-profile uncertainty from noisy new observations. For Gaussian
   new observations, total variance is
   `Var(mu_new | data) + E(sigma**2 | data)`, not only latent-mean variance.

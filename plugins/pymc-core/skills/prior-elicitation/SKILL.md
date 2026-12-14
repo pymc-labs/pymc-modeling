@@ -1,9 +1,11 @@
 ---
 name: prior-elicitation
 description: >-
-  Elicit and check Bayesian prior assumptions in meaningful units. Use for expert
-  quantiles, PreliZ, constrained priors, prior-predictive plausibility and prior
-  sensitivity, including power scaling, regularized horseshoe and R2D2 assumptions.
+  Elicit, calibrate, and test Bayesian prior assumptions in meaningful units.
+  Use for expert quantiles, PreliZ, constrained priors, regularized horseshoe
+  or R2D2 shrinkage priors, GP lengthscale calibration, and formal prior
+  sensitivity or power-scaling studies—skip for routine weakly informative
+  defaults covered by a primary modeling skill.
 ---
 
 # Prior elicitation
@@ -26,43 +28,56 @@ quantity's meaning to a distribution, then check its observable implications.
    Inspect optimizer status and achieved CDFs independently. Maximum entropy is
    conditional on a chosen family and parameterization, not universally
    noninformative. Prefer PreliZ over deprecated `pm.find_constrained_prior`.
-4. **Simulate prior predictions.** Use `pm.sample_prior_predictive(draws=...)`;
-   access the resulting DataTree with `prior["prior_predictive"]`. Check support,
+4. **Simulate prior predictions.** Run `pm.sample_prior_predictive(draws=..., random_seed=...)`
+   inside the reproducible pipeline script; access the resulting DataTree with
+   `prior["prior_predictive"]` and persist it into the saved `inference.nc` DataTree
+   (`dt["prior_predictive"] = prior["prior_predictive"]`) rather than leaving
+   prior checks only in throwaway interactive commands. Check support,
    conditional scales, dataset extremes and scientific contrasts against stated
    plausibility judgments, beyond observed-range coverage. Revisit assumptions
    when predictions are implausible, preserving support and simulation uncertainty.
    These are plausibility checks, not SBC of an inference implementation.
-5. **Assess reasonable alternatives.** Vary plausible scales and tails while
-   holding data, likelihood, transformations and estimand fixed for a prior
-   sensitivity comparison. Rough exploratory fits can flag which assumptions to
-   investigate; diagnose every posterior supporting reported conclusions with
-   divergences, rank R-hat, bulk/tail ESS, estimand-specific MCSE and trace/rank plots.
+5. **Assess reasonable alternatives.** Distinguish **local hyperparameter
+   perturbations** within one family (e.g., modest shifts in sparsity count or
+   `±20%` scale tweaks) from **structural / family-level reference contrasts**
+   while holding data, likelihood, transformations and estimand fixed. In weakly
+   identified or high-dimensional regimes (`p ~ n`, sparse GPs, small group
+   counts), pair local perturbations with a plausible non-sparse or genuinely
+   broader (yet physically admissible) reference prior—such as a weakly
+   informative Gaussian/Ridge baseline of comparable marginal predictor scale—
+   avoiding absurd strawman scales that violate domain units. Rough exploratory
+   fits can flag which assumptions to investigate; run reportable sensitivity
+   fits with genuine MCMC (`chains >= 4`, preserving `sample_stats`, not ad-hoc
+   quadrature or hand-rolled SciPy samplers) and diagnose every posterior
+   supporting reported conclusions with divergences, rank R-hat, bulk/tail ESS,
+   estimand-specific MCSE and trace/rank plots.
 6. **Report the actual sensitivity.** Compare physical-scale effects, meaningful
-   event probabilities, uncertainty intervals and new-observation predictions.
-   Stable answers over a few priors do not prove data dominance, global robustness
-   or model adequacy. Power sensitivity is local and also needs reliable
-   importance weights; its heuristic labels are not scientific decisions.
+   event probabilities, uncertainty intervals and new-observation predictions,
+   distinguishing **parameter sensitivity** (expected under collinearity or
+   bounded-domain GP amplitude/lengthscale confounding) from **predictive
+   sensitivity** (held-out forecasts and decisions). If a plausible weaker
+   reference baseline fails to identify parameters, diverges severely, or
+   materially shifts predictions, report that as direct evidence of strong prior
+   sensitivity. Stable answers over a few nearby priors do not prove data
+   dominance, global robustness or model adequacy. Power sensitivity is local
+   and also needs reliable importance weights; its heuristic labels are not
+   scientific decisions.
 
-## Model construction
+## Model construction & quick syntax
 
-For new models, prefer `import pymc.dims as pmd` distributions, `pmd.Data`,
-`pmd.Deterministic` and named operations in `pmd.math` when the installed
-PyMC/PyTensor versions support the required workflow. Continue to use `pm.Model`
-and `pm.sample_prior_predictive`. Check the version-matched interfaces, including
-distribution `core_dims`.
-Dimension names govern broadcasting and contraction, not coordinate-value
-alignment: validate row identities and predictor order before creating data.
-Ordinary PyMC `dims` only label positional tensors.
-
-Use ordinary PyMC APIs for established models or concrete compatibility limits,
-and state the reason; do not blanket-convert specialized extension interfaces.
-At a boundary, explicitly order named axes with `.transpose(...).values` to
-obtain a positional symbolic tensor, or wrap a positional tensor with
-`pmd.as_xtensor(..., dims=(...))` after checking its axis order. Neither
-operation aligns coordinate labels. The references illustrate named prior
-predictions and shrinkage while retaining the ordinary pymc-extras R2D2 helper.
+- **PyMC 6+ named tensors:** Prefer `import pymc.dims as pmd` (`pmd.Data`,
+  `pmd.Deterministic`, `pmd.math`) inside `pm.Model(coords=...)`; use
+  `.transpose(...).values` / `pmd.as_xtensor(..., dims=...)` at positional
+  boundaries. Stay on ordinary `pm.Model` / `dims=` for PyMC 5.x or extension
+  limits. Validate row order yourself (dims do not align coordinate labels).
+- **Quantile matching & GP lengthscales:** Prefer `preliz.maxent` /
+  `preliz.quartile` over deprecated `pm.find_constrained_prior`. For GPs,
+  prefer Matérn-5/2 and suppress unresolved short lengthscales (`z ~ Exponential(-log(p_short) * sqrt(ell_lower))`, `ls = z**(-2)` for 1D Matérn PC, or a calibrated inverse-gamma).
 
 ## References
+
+Read only the 1–2 reference files directly needed for the task; do not
+exhaustively read sibling references:
 
 - [Elicitation, PreliZ, prior predictions and sensitivity](references/elicitation.md)
   — a complete prior-predictive example, unit conversions, expert workflow,

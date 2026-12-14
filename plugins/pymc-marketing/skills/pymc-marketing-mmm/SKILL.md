@@ -31,19 +31,39 @@ examples to another release.
    account for) from mediators (e.g., upper-funnel to lower-funnel search) and
    colliders. Use `pymc-marketing-causal` when structuring DAGs or testing
    discovery.
-3. **Specify transformations and priors in business units.** Choose adstock
+3. **Specify transformations, validate saturation form, and set priors in business units.** Choose adstock
    (`GeometricAdstock`, `WeibullCDFAdstock`, `DelayedAdstock`) with `l_max`
    matched to cadence and domain carryover, and saturation (`LogisticSaturation`,
    `HillSaturation`, `MichaelisMentenSaturation`) scaled to normalized spend.
+   Validate the saturation functional form against chronological holdout fit
+   and lift-test calibration rather than hard-coding one curve blindly—curvature
+   and inflection assumptions shift ROAS/mROAS materially. When time-ordered
+   residuals (by geo or segment when multidimensional) reveal smooth
+   multi-quarter or multi-year baseline drift beyond fixed annual seasonality,
+   model baseline evolution with a smooth time-varying intercept
+   (`time_varying_intercept` / HSGP / low-frequency basis) rather than forcing a
+   rigid linear trend across turning points; keep GP lengthscale and amplitude
+   priors tight enough to avoid absorbing static media signal, and note that
+   stationary GPs revert toward their prior mean beyond the training window.
    Configure priors explicitly via `Prior(...)` rather than trusting defaults
    blindly.
-4. **Check prior predictive plausibility.** Simulate prior predictions before
-   fitting; inspect implied baseline vs media share, response scales, and
-   channel ROAS distributions.
-5. **Fit and diagnose thoroughly.** Prefer `nutpie` when installed and
-   compatible, pass an explicit `random_seed`, save raw inference data before
-   postprocessing, and audit divergences, rank R-hat, bulk/tail ESS, MCSE, and
-   posterior predictive fit (using `arviz-diagnostics` when `pymc-core` is installed).
+4. **Check prior predictive plausibility.** Run `mmm.sample_prior_predictive(...)`
+   inside the reproducible pipeline script before fitting; inspect implied
+   baseline vs media share, response scales, and channel ROAS distributions, and
+   persist `prior_predictive` in the saved `inference.nc` DataTree.
+5. **Fit, control artifact size, and diagnose thoroughly.** Run genuine PyMC MCMC
+   (never ad-hoc quadrature or hand-rolled SciPy substitutes) starting reportable
+   fits at `draws=1000, tune=1000, chains=4` with `nuts_sampler="nutpie"` (when
+   installed and compatible) and `save_warmup=False`, increasing draws only if
+   ESS/MCSE requires it so multidimensional `MMM` `inference.nc` artifacts stay fast
+   and compact instead of bloating to `60+ MiB`. Pass an explicit `random_seed`,
+   save raw inference data before postprocessing, run
+   `mmm.sample_posterior_predictive(...)` inside the pipeline script so
+   `prior_predictive`, `posterior_predictive`, and `sample_stats` are persisted
+   in `inference.nc` (not only in throwaway commands), and audit divergences, rank
+   R-hat (`< 1.01`), bulk/tail ESS (`>= 400`), MCSE, and time-ordered residual
+   drift / posterior predictive fit (via `mmm.idata["sample_stats"]` /
+   `mmm.idata["posterior"]`, where `mmm.idata` is an `xarray.DataTree`).
 6. **Calibrate with experiments when available.** Incorporate geo/conversion
    lift tests via `add_lift_test_measurements` to anchor observational
    attribution against experimental incrementality, and compare pre- vs
@@ -58,10 +78,14 @@ examples to another release.
 
 ## References
 
+Read only the 1–2 reference files directly needed for the task; do not
+exhaustively read sibling references or cross-skills unless the task
+specifically requires them:
+
 - [MMM specification, multidimensional models, and priors](references/mmm-modeling.md)
 - [Lift-test calibration, attribution, and BudgetOptimizer](references/budget-optimization-and-calibration.md)
 
-Cross-skills when installed:
+Cross-skills (load only when specifically needed):
 - Causal DAGs and discovery: `pymc-marketing-causal`
 - MLflow tracking and MMM persistence caveats: `pymc-mlflow`
-- MCMC diagnostics and LOO/PPC checks: `arviz-diagnostics`
+- Complex MCMC diagnostics and LOO/PPC checks: `arviz-diagnostics`

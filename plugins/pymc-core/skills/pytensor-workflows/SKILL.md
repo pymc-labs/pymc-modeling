@@ -1,6 +1,11 @@
 ---
 name: pytensor-workflows
-description: Build, differentiate, compile, and debug PyTensor symbolic computations for models. Use for symbolic tensor shape or dtype errors, named dimensions, indexing and broadcasting, vectorization and scan, numerical or sparse operations, symbolic RNG state, graph transformations and profiling, or custom differentiable Ops and backend lowering.
+description: >-
+  Build, differentiate, compile, and debug explicit PyTensor symbolic graphs.
+  Use for custom differentiable Ops, backend lowering (Numba/JAX/PyTorch/MLX),
+  scan or vectorization, symbolic shape/broadcasting/dtype errors, sparse or
+  special numerics, symbolic RNG state, and graph profiling—skip for routine
+  PyMC model builds.
 ---
 
 # PyTensor workflows
@@ -65,6 +70,16 @@ formulation, prior checks, inference diagnostics, or predictive criticism.
 - Record the exact modes/backends exercised. Missing optional dependencies,
   unsupported operations, and untested hardware are different states. Linux
   execution does not establish macOS or accelerator support.
+- For custom Ops in PyMC sampling, use `nuts_sampler="nutpie"` only with a
+  registered nopython Numba or JAX lowering (not PyTensor's GIL-bound
+  `numba.objmode` fallback). For graphs containing a Python/SciPy `perform` Op
+  without native lowering, sample with `nuts_sampler="pymc"` and
+  `compile_kwargs={"mode": Mode(linker="py", optimizer="fast_run")}`
+  (`from pytensor.compile.mode import Mode`) unless `cvm` (`backend="c"`) is
+  measured faster with a warm C toolchain—do not force `linker="py"` on pure
+  symbolic PyTensor graphs or predictive evaluation. Define custom `Op` classes
+  at module top level with immutable `__props__` when using parallel chains
+  (`cores > 1`).
 
 ### Minimal runnable graph
 

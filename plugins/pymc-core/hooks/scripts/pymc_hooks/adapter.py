@@ -79,7 +79,9 @@ def _extract_tool_output(payload: dict[str, Any]) -> str:
     return ""
 
 
-def normalize_event(payload: dict[str, Any], default_event: str = "") -> NormalizedEvent:
+def normalize_event(
+    payload: dict[str, Any], default_event: str = ""
+) -> NormalizedEvent:
     """Normalize a raw Claude Code or Antigravity stdin JSON payload."""
     harness = detect_harness(payload)
 
@@ -195,7 +197,9 @@ class SessionStateStore:
     def save(self, state: dict[str, Any]) -> None:
         try:
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
+            tmp.write_text(
+                json.dumps(state, indent=2, sort_keys=True), encoding="utf-8"
+            )
             tmp.replace(self.path)
         except OSError:
             pass

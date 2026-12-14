@@ -40,10 +40,10 @@ mmm = MMM(
     date_column="date", channel_columns=["media"],
     adstock=GeometricAdstock(l_max=2), saturation=LogisticSaturation(),
 )
-# Enable once. MMM.fit additionally logs the fully attributed idata.nc.
+# Enable once. MMM.fit additionally logs upstream MLflow's fully attributed root artifact idata.nc.
 pmm_mlflow.autolog(log_mmm=True, log_clv=False, log_bass=False)
 with mlflow.start_run(experiment_id=experiment_id) as run:
-    idata = mmm.fit(
+    dt = mmm.fit(
         X=X, y=y, method="mcmc", draws=100, tune=100, chains=2, cores=1,
         nuts_sampler="pymc", random_seed=42, progressbar=False,
     )
@@ -94,7 +94,7 @@ Verification contract: the block must log `idata.nc`, load both representations,
 | `log_mmm` then `load_mmm(run_id)` | MLflow pyfunc wrapper; suitable for model artifact/registry preparation, subject to the released prediction incompatibility. Do not claim posterior-free storage merely because it is wrapped as pyfunc. |
 | MMM autolog or explicit `log_inference_data(mmm.idata)` then `load_mmm(run_id, full_model=True)` | Downloads root artifact `idata.nc` (or `idata.zarr` when persisted with `idata_format="zarr"` in `1.5.0+`) and invokes `MMM.load` to rebuild the native model, training data, configuration and posterior. |
 
-`full_model=True` requires the **separate root `idata.nc` (or `1.5.0+` `idata.zarr`) artifact**; a registered pyfunc alone does not supply this reconstruction path. If adding groups after fit, log the enriched `mmm.idata` explicitly inside its run. Preserve reconstruction attrs and `fit_data`; a generic posterior-only NetCDF or Zarr store is not a native MMM checkpoint. `keep_idata=False` eagerly loads groups then removes the downloaded file/store; it does **not** discard the posterior from the returned model. Supply a dedicated empty `dst_path`; upstream removal may warn if it cannot remove that directory. Helpers write/delete `idata.nc` (or `idata.zarr`) in the working directory, so isolate concurrent fits and avoid existing files.
+`full_model=True` requires the **separate upstream MLflow root `idata.nc` (or `1.5.0+` `idata.zarr`) artifact**; a registered pyfunc alone does not supply this reconstruction path. If adding groups after fit, log the enriched `mmm.idata` (an `xarray.DataTree`) explicitly inside its run. Preserve reconstruction attrs and `fit_data`; a generic local posterior-only NetCDF (such as `inference.nc`) or Zarr store is not a native MMM checkpoint. `keep_idata=False` eagerly loads groups then removes the downloaded file/store; it does **not** discard the posterior from the returned model. Supply a dedicated empty `dst_path`; upstream removal may warn if it cannot remove that directory. Helpers write/delete `idata.nc` (or `idata.zarr`) in the working directory, so isolate concurrent fits and avoid existing files.
 
 ## Prediction semantics and upstream incompatibility
 

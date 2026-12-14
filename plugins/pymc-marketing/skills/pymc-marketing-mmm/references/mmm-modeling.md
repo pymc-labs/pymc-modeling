@@ -18,8 +18,8 @@ print(inspect.signature(MMM.__init__))
 | Scenario | Recommended structure | Key considerations |
 |---|---|---|
 | Single market/KPI, moderate channel count | Standard `MMM` (`pymc_marketing.mmm.MMM`) | Simpler geometry; verify collinearity across channels and controls. |
-| Multiple geos, brands, or product lines | Multidimensional `MMM` (`pymc_marketing.mmm.multidimensional.MMM` with `dims=("geo",)` or similar) | Enables partial pooling across geos/segments via hierarchical `Prior(..., dims=...)`; inspect non-centering and group-level variance priors carefully. |
-| Upper-to-lower funnel or media interactions | Multidimensional MMM with explicit funnel structure or `causal_graphical_model` | Avoid putting a downstream mediator (e.g., branded search) as a naive control when estimating total upper-funnel media effect. |
+| Multiple geos, brands, or product lines | Unified `MMM` (`pymc_marketing.mmm.MMM` with `dims=("geo",)` or similar; `pymc_marketing.mmm.multidimensional.MMM` is deprecated with `FutureWarning` in 1.5+) | Enables partial pooling across geos/segments via hierarchical `Prior(..., dims=...)`; inspect non-centering and group-level variance priors carefully. |
+| Upper-to-lower funnel or media interactions | Unified `MMM` with explicit funnel structure, `pymc_marketing.mmm.mediation`, or `dag=` / `causal_graphical_model` | Avoid putting a downstream mediator (e.g., branded search) as a naive control when estimating total upper-funnel media effect. |
 | Seasonality or drifting media efficiency | Fourier seasonality (`yearly_seasonality`) and/or HSGP time-varying intercept/media (`time_varying_intercept`, `time_varying_media`) | Keep HSGP lengthscale and amplitude priors tight enough that TVP does not absorb all static media signal. |
 
 ## Transformation and prior hygiene
@@ -32,6 +32,7 @@ print(inspect.signature(MMM.__init__))
 
 ### Saturation & Spend Scaling
 - PyMC-Marketing internally scales channel spend (typically max-abs scaling) and target values (`target_scale` / `channel_scale`). Always verify whether a prior on saturation slope (`lam` / `beta`) is defined on **scaled** or **original** units before interpreting it.
+- **Validate saturation functional form rather than hard-coding one curve:** Compare candidate curves (`LogisticSaturation`, `HillSaturation`, `MichaelisMentenSaturation`) against chronological holdout predictive fit and lift-test calibration before locking in attribution. `LogisticSaturation` is strictly concave (no S-curve inflection), whereas `HillSaturation` accommodates S-shaped threshold behavior and `MichaelisMentenSaturation` parameterizes half-saturation directly; the wrong functional form can bias ROAS and mROAS substantially.
 - Check saturation curves across the observed spend range `[0, max_spend]` during prior predictive checks: if curves saturate immediately at 5% of typical spend or remain strictly linear past 5x typical spend, revisit `lam` priors.
 
 ### Hierarchical & Control Priors
@@ -45,6 +46,6 @@ print(inspect.signature(MMM.__init__))
 2. Run `mmm.sample_prior_predictive(X, y, samples=..., random_seed=...)` and verify:
    - Predicted target scale overlaps plausible revenue/conversions without extreme orders-of-magnitude blowups.
    - Implied media contribution share is scientifically credible (e.g., not 95% paid media when organic baseline is known to be substantial).
-3. Fit with `mmm.fit(X, y, draws=..., tune=..., chains=..., nuts_sampler="nutpie", random_seed=...)` (falling back to `"pymc"` if `nutpie` is absent).
+3. Fit with `mmm.fit(X, y, draws=1000, tune=1000, chains=4, nuts_sampler="nutpie", save_warmup=False, random_seed=...)` (falling back to `"pymc"` if `nutpie` is absent). Start reportable fits at `draws=1000, tune=1000, chains=4` with `save_warmup=False`—increasing draws only if ESS/MCSE requires it—so multidimensional `MMM` `inference.nc` files stay fast and compact instead of bloating to `60+ MiB`.
 4. Persist immediately via `mmm.save("mmm_fit.nc")` (verify `h5netcdf` is installed) before running heavy postprocessing.
-5. Check diagnostics on `mmm.idata["sample_stats"]` and `mmm.idata["posterior"]`: zero unresolved divergences, rank R-hat `< 1.01`, adequate bulk/tail ESS, and posterior predictive tracking of seasonal peaks and baseline trends.
+5. Check diagnostics on `mmm.idata` (an `xarray.DataTree`) via `mmm.idata["sample_stats"]` and `mmm.idata["posterior"]`: zero unresolved divergences, rank R-hat `< 1.01`, adequate bulk/tail ESS, and posterior predictive tracking of seasonal peaks and baseline trends.

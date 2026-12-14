@@ -67,7 +67,9 @@ class TestPluginEcosystem(unittest.TestCase):
             self.assertNotIn(name, plugin_names, f"Duplicate plugin name {name}")
             plugin_names.add(name)
             source = (REPO_ROOT / entry["source"]).resolve()
-            self.assertTrue(source.is_dir(), f"Missing plugin source: {entry['source']}")
+            self.assertTrue(
+                source.is_dir(), f"Missing plugin source: {entry['source']}"
+            )
             plugin_manifest = source / ".claude-plugin" / "plugin.json"
             if plugin_manifest.is_file():
                 plugin_data = json.loads(plugin_manifest.read_text(encoding="utf-8"))
@@ -101,7 +103,9 @@ class TestPluginEcosystem(unittest.TestCase):
         self.assertTrue(entries)
         for entry in entries:
             target = (REPO_ROOT / entry["path"]).resolve()
-            self.assertTrue(target.is_dir(), f"Missing Antigravity plugins dir: {target}")
+            self.assertTrue(
+                target.is_dir(), f"Missing Antigravity plugins dir: {target}"
+            )
 
     def test_each_plugin_has_dual_manifests_and_valid_hooks(self) -> None:
         plugin_dirs = sorted(p for p in PLUGINS_DIR.iterdir() if p.is_dir())
@@ -187,9 +191,7 @@ class TestPluginEcosystem(unittest.TestCase):
                     continue
                 resolved = (md_file.parent / target_path_str).resolve()
                 if not resolved.exists():
-                    broken.append(
-                        f"{md_file.relative_to(REPO_ROOT)} -> {raw_target}"
-                    )
+                    broken.append(f"{md_file.relative_to(REPO_ROOT)} -> {raw_target}")
 
         self.assertEqual(broken, [], "Broken markdown links:\n" + "\n".join(broken))
 
