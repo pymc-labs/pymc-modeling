@@ -1,6 +1,6 @@
 {
   "name": "pymc-modeling",
-  "version": "7.0.0",
+  "version": "6.5.0",
   "owner": {
     "name": "PyMC Labs",
     "url": "https://www.pymc-labs.com"
@@ -11,14 +11,14 @@
   "plugins": [
     {
       "name": "pymc-core",
-      "version": "6.4.0",
+      "version": "6.5.0",
       "description": "Core Bayesian modeling, PyMC-Extras, Bambi formula GLMs, nutpie Rust NUTS sampling, prior elicitation, ArviZ DataTree diagnostics, PyTensor workflows, lifecycle guardrails, commands, and reviewers.",
       "source": "./plugins/pymc-core",
       "strict": true
     },
     {
       "name": "pymc-marketing",
-      "version": "1.2.0",
+      "version": "1.5.0",
       "description": "Bayesian marketing analytics with PyMC-Marketing: MMM & budget optimization, CLV & Bass diffusion, discrete choice & MV-ITS, and causal discovery.",
       "source": "./plugins/pymc-marketing",
       "strict": true
@@ -32,14 +32,14 @@
     },
     {
       "name": "pymc-mlops",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "description": "MLflow experiment tracking, DataTree artifact persistence, PyMC-Marketing autologging, and MMM model restoration.",
       "source": "./plugins/pymc-mlops",
       "strict": true
     },
     {
       "name": "pymc-modeling",
-      "version": "7.0.0",
+      "version": "6.5.0",
       "description": "Backwards-compatible bundle of core PyMC modeling, PyMC-Extras, prior elicitation, ArviZ diagnostics, PyTensor workflows, and MLflow tracking.",
       "source": "./",
       "strict": false,
@@ -54,7 +54,7 @@
     },
     {
       "name": "pymc-all",
-      "version": "7.0.0",
+      "version": "6.5.0",
       "description": "Complete PyMC Labs skill bundle across core modeling, PyMC-Extras, Bambi, nutpie, PyMC-Marketing, CausalPy, and MLflow MLOps.",
       "source": "./",
       "strict": false,

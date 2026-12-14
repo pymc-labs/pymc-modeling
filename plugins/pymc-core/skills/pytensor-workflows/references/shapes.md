@@ -6,8 +6,7 @@ Use this workflow to express a model's **deterministic computation**. Write the
 observation unit, predictor units, group-code mapping, time ordering, and intended
 output axes before building a graph.
 
-Most API cautions below refer to PyTensor 3.3.0 and PyMC 6.3.1.
-The conditional guidance targets PyTensor 3.3.7.
+Version cautions below note differences between PyTensor `<=3.3` (such as 3.3.7) / PyMC 6.3–6.4 and PyTensor 3.4+ / PyMC 6.5.0.
 
 Check the linked source against the installed version.
 For named computation, use `pymc.dims` and `pytensor.xtensor`.
@@ -186,11 +185,9 @@ operator.
 | `logit`, `probit`, `invprobit`, `logdiffexp` | Probabilities lie in `(0,1)` for finite inverse links; `logdiffexp(a,b)` needs `a >= b` for a real log difference. Equality permits `-inf`, not an arbitrary finite value. |
 | `complex`, `complex_from_polar`, `conj`/`conjugate`, real/imaginary parts, `angle` | Preserve complex dtype and distinguish conjugation from transpose. Complex arithmetic support does not imply a real-valued differentiable likelihood. |
 
-**Constant precision:** PyMC 6.3.1's `probit` and `invprobit` construct
-`sqrt(2.0)` from a Python constant. Under PyTensor's `custom` cast policy,
-this intermediate can be float32 even with float64 inputs. If precision
-depends on it, inspect the graph's constants and use an explicit local policy
-when constructing it:
+**Constant precision:** Under PyTensor `<=3.3` (`cast_policy="custom"`), PyMC's `probit` and `invprobit` construct
+`sqrt(2.0)` from a Python float constant, which can evaluate in float32 even with float64 inputs.
+PyTensor 3.4.0+ changed the default `cast_policy` to `"numpy+floatX"`, so Python float scalars promote cleanly when combined with `floatX` inputs (under `floatX="float32"`, note that Python integer literals can also upcast `float32` tensors to `float64`; pass typed `np.int32` scalars when preserving `float32` graphs). On older PyTensor versions (or when mixing explicit float32 constants), use a scoped config flag:
 
 ```python
 with pytensor.config.change_flags(cast_policy="numpy+floatX", floatX="float64"):
@@ -198,8 +195,8 @@ with pytensor.config.change_flags(cast_policy="numpy+floatX", floatX="float64"):
 ```
 
 Compare with an independent numerical reference; do not loosen tolerances to
-conceal unintended precision loss. See the version-specific
-[PyMC math source](https://github.com/pymc-devs/pymc/blob/da8fc472989122c0441e03789fba9f36ffcd9a98/pymc/math.py).
+conceal unintended precision loss. See the
+[PyMC math source](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/math.py).
 
 **Log-complement sign:** that source's `log1mexp` body delegates to
 `pt.log1mexp(x)`, meaning `log(1-exp(x))`, despite opposite-sign docstring
@@ -235,7 +232,7 @@ execution. Its endpoint/error boundaries can be checked without inference.
 ## Reduction and statistics
 
 Choose the observation/reduction axis before selecting a function. `sum`,
-`prod`, `mean`, `var`, `std`, `median`, `ptp`, extrema and `argmin/argmax` have
+`prod`, `mean`, `var`, `std`, `median` (propagates `NaN` in PyTensor 3.4.0+, matching NumPy), `ptp`, extrema and `argmin/argmax` have
 shape-changing semantics. `keepdims=True` preserves a reduced singleton axis
 for centering/normalization; omitting it may silently align against the wrong
 axis when lengths coincide. Accumulator dtype can differ from input dtype;

@@ -40,8 +40,8 @@ Use `model.initial_point()`, `model.point_logps()` and `model.debug()` to locate
 invalid factors; compile log density and derivatives for precise numerical checks.
 Independent small-case oracles are especially valuable for custom likelihoods.
 Set numeric tolerances from dtype and conditioning, not after seeing errors.
-Explicit float64 parameters may still leave lower-precision intermediate constants;
-inspect the graph when testing normalization at tight tolerances.
+Under PyTensor `<=3.3` (`cast_policy="custom"`), explicit float64 parameters may still leave lower-precision intermediate constants;
+PyTensor 3.4+ defaults `cast_policy="numpy+floatX"`. Inspect the graph when testing normalization at tight tolerances.
 
 ## Fit and preserve the result
 

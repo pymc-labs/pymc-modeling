@@ -27,7 +27,8 @@ print(inspect.signature(MMM.__init__))
 ### Adstock (`l_max` and decay)
 - `l_max` is measured in **observation periods** (weeks for weekly data, days for daily data). Setting `l_max=8` means 8 weeks on weekly data but only 8 days on daily data.
 - `GeometricAdstock(l_max=...)`: single decay parameter `alpha` in `(0, 1)`; good default for monotonic decay.
-- `WeibullCDFAdstock` / `WeibullPDFAdstock` / `DelayedAdstock`: allow delayed peak effects (e.g., brand TV), at the cost of stronger parameter coupling—tighten priors and check trace/pair plots for ridges.
+- `DelayedAdstock` / `WeibullCDFAdstock` / `WeibullPDFAdstock`: allow delayed peak effects (e.g., brand TV), at the cost of stronger parameter coupling—tighten priors and check trace/pair plots for ridges; verify `normalize` behavior when changing adstock kernels (`PyMC-Marketing 1.3+`).
+- `NoAdstock`: explicit zero-carryover baseline for channels without lagged carryover (`1.3+`).
 
 ### Saturation & Spend Scaling
 - PyMC-Marketing internally scales channel spend (typically max-abs scaling) and target values (`target_scale` / `channel_scale`). Always verify whether a prior on saturation slope (`lam` / `beta`) is defined on **scaled** or **original** units before interpreting it.

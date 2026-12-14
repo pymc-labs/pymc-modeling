@@ -1,14 +1,16 @@
 # PyMC-Marketing autologging
 
-Target [PyMC-Marketing 1.2.0](https://github.com/pymc-labs/pymc-marketing/releases/tag/1.2.0), not an older PyMC 5 integration. Its [dependency declarations](https://github.com/pymc-labs/pymc-marketing/blob/1.2.0/pyproject.toml) require Python >=3.12, PyMC >=6.3.1,<6.4, ArviZ/arviz-stats/arviz-plots >=1.2,<2, NumPy >=2,<2.5 and pymc-extras >=0.15,<0.16. Install MLflow separately: there is **no `mlflow` extra**. The reference environment uses PyMC 6.3.2, ArviZ 1.3.0 and MLflow 3.16.1.
+Target [PyMC-Marketing 1.5.0](https://github.com/pymc-labs/pymc-marketing/releases/tag/1.5.0), not an older PyMC 5 integration. Its [dependency declarations](https://github.com/pymc-labs/pymc-marketing/blob/1.5.0/pyproject.toml) require Python >=3.12, PyMC >=6.4.0,<6.5.0, ArviZ/arviz-stats/arviz-plots >=1.2,<2, NumPy >=2.0,<2.6, h5netcdf >=1.8.1, h5py >=3.16.0, and pymc-extras >=0.16,<0.17 (`1.2.0` pinned PyMC >=6.3.1,<6.4 and pymc-extras >=0.15,<0.16). Install MLflow separately: there is **no `mlflow` extra** (`pymc-marketing[zarr]` installs optional Zarr support for `idata_format="zarr"`).
 
 Reuse the consuming project's compatible environment and package manager; do not
 override declared pins. If using a uv-managed virtual environment that needs
 these dependencies, the version-matched installation is:
 
 ```sh
-uv pip install "pymc-marketing==1.2.0" "pymc==6.3.2" "arviz==1.3.0" "mlflow==3.16.1" "h5netcdf>=1.8.1" "h5py>=3.16.0"
+uv pip install "pymc-marketing==1.5.0" "pymc>=6.4.0,<6.5.0" "pymc-extras>=0.16.0,<0.17.0" "arviz>=1.2,<2" "mlflow>=3.18.0" "h5netcdf>=1.8.1" "h5py>=3.16.0"
 ```
+
+(Legacy `1.2.0` pinned `"pymc>=6.3.1,<6.4"` and `"pymc-extras>=0.15,<0.16"`.)
 
 NetCDF persistence needs a working xarray backend; the command supplies h5netcdf/h5py. Graph artifacts additionally need the Python `graphviz` package and the Graphviz system executable. Graph rendering is optional upstream and may log a message instead of producing a PDF.
 
@@ -94,26 +96,26 @@ restored.close()
 print("downloaded:", idata_path)
 ```
 
-[Released integration source](https://github.com/pymc-labs/pymc-marketing/blob/1.2.0/pymc_marketing/mlflow.py) is the authority for logged names. `pm.sample` logging includes versions, model-derived parameters, input metadata, `total_divergences`, available sampling/time-per-draw metrics and the **`summary.html`** artifact. It stamps `idata.attrs["mlflow_run_id"]`. Autolog owns parameters such as `likelihood`, `draws`, `chains`, `posterior_samples` and sampler information: do not pre-log conflicting values. Use separate runs for different fits.
+[Released integration source](https://github.com/pymc-labs/pymc-marketing/blob/1.5.0/pymc_marketing/mlflow.py) is the authority for logged names. `pm.sample` logging includes versions, model-derived parameters, input metadata, `total_divergences`, available sampling/time-per-draw metrics and the **`summary.html`** artifact. It stamps `idata.attrs["mlflow_run_id"]`. Autolog owns parameters such as `likelihood`, `draws`, `chains`, `posterior_samples` and sampler information: do not pre-log conflicting values. Use separate runs for different fits.
 
-Generic autolog neither saves `idata.nc` automatically nor logs scalar ESS/R-hat metrics. Its summary artifact is not a scalar metric series. For additional scalar diagnostics, compute real ArviZ summaries and explicitly log finite values for selected estimands; do not invent unavailable diagnostics or interpret a short fit as converged. Follow the `arviz-diagnostics` skill for ESS, rank R-hat, MCSE and predictive assessment.
+Generic autolog neither saves `idata.nc` by default nor logs scalar ESS/R-hat metrics (`1.5.0+` adds optional `idata_format="netcdf" | "zarr"` with `pymc-marketing[zarr]`; when using `zarr`, note macOS/Windows case-insensitive filesystem caveats, Zarr 3 string coordinate encoding, and `mlflow>=3.18.0` for proxied artifact servers). Its summary artifact is not a scalar metric series. For additional scalar diagnostics, compute real ArviZ summaries and explicitly log finite values for selected estimands; do not invent unavailable diagnostics or interpret a short fit as converged. Follow the `arviz-diagnostics` skill for ESS, rank R-hat, MCSE and predictive assessment.
 
 ## Instrumentation lifecycle and file safety
 
 Enable once per process, not once per run or notebook cell. Domain switches
 `log_mmm`, `log_clv` and `log_bass` select which fit methods are wrapped.
-**Released 1.2.0 has no unpatch branch for `disable=True`**: it directly wraps
+**Released `1.2.0–1.5.0` has no unpatch branch for `disable=True`**: it directly wraps
 callables again, so a disable call is not cleanup. Stop instrumentation by
 ending the Python process; restart with the desired switches. Do not repeatedly
 call `autolog` or rely on `silent=True` to hide errors.
 
-Several helpers create then delete named files in the current directory: `summary.html`, graph files and `idata.nc`. Existing files can be overwritten or removed; concurrent runs sharing a directory can collide. Use an isolated writable working directory per process and protect user files. Passing an explicit unique path to `log_inference_data` changes the logged artifact basename; native MMM restoration specifically expects root artifact `idata.nc`.
+Several helpers create then delete named files in the current directory: `summary.html`, graph files, and `idata.nc` (or `idata.zarr`). Existing files can be overwritten or removed; concurrent runs sharing a directory can collide. Use an isolated writable working directory per process and protect user files. Passing an explicit unique path to `log_inference_data` changes the logged artifact basename; native MMM restoration expects root artifact `idata.nc` (or `idata.zarr` when using `idata_format="zarr"` in `1.5.0+`).
 
 `create_log_callback` is optional and only supports the native `nuts_sampler="pymc"` callback interface, not nutpie/NumPyro/BlackJAX. Its logged variables must be scalar; callback traces are not convergence diagnostics. MLflow system metrics are separately optional (`mlflow.start_run(log_system_metrics=True)` with MLflow's monitoring dependencies). They measure host resources, not posterior reliability.
 
 ## CLV: current constructor and native persistence
 
-[BetaGeoModel's constructor](https://github.com/pymc-labs/pymc-marketing/blob/1.2.0/pymc_marketing/clv/models/beta_geo.py) takes keyword-only configuration, not training data. Pass data to `fit(data=..., method="mcmc")`; the [fit implementation](https://github.com/pymc-labs/pymc-marketing/blob/1.2.0/pymc_marketing/model_builder.py) uses `method`, not `fit_method`. `method="map"` is a point estimate and does not provide MCMC ESS/R-hat.
+[BetaGeoModel's constructor](https://github.com/pymc-labs/pymc-marketing/blob/1.5.0/pymc_marketing/clv/models/beta_geo.py) takes keyword-only configuration, not training data. Pass data to `fit(data=..., method="mcmc")`; the [fit implementation](https://github.com/pymc-labs/pymc-marketing/blob/1.5.0/pymc_marketing/model_builder.py) uses `method`, not `fit_method`. `method="map"` is a point estimate and does not provide MCMC ESS/R-hat.
 
 The following **separate standalone process** builds seeded synthetic repeat-purchase summaries with valid schema, fits real MCMC and compares native restored predictions. It does not demonstrate CLV pyfunc serving; this release supplies an MMM wrapper, not a `CLVWrapper`. As above, this is an infrastructure illustration only. Metadata logging is disabled because this CLV graph has no feature data containers; this is not a generic substitute for supplying `pm.Data`.
 

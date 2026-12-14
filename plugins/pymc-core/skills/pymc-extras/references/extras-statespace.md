@@ -68,8 +68,8 @@ fixed covariance. Use `ss.param_dims.get(name)`; scalar parameter names can be
 absent from this dictionary. Do not unpack dictionary values by positional order.
 Constructor constraint descriptions are guidance, not automatically enforced prior support.
 
-Call `ss.build_statespace_graph(train)` inside that model after declaring priors
-and required `pm.Data` inputs. It registers the training observation container
+Call `ss.build_statespace_graph(train, loglikelihood_burn=0)` inside that model after declaring priors
+and required `pm.Data` inputs (in `pymc-extras 0.17.0+`, `loglikelihood_burn: int = 0` skips initial filter steps from the likelihood contribution when diffuse or transient startup should not dominate the log-likelihood). It registers the training observation container
 `data` and likelihood `obs`; do not add a second independent likelihood for the
 same observations or reserve these names for unrelated variables. Then use
 ordinary `pm.sample` and the [sampling workflow](../../pymc-modeling/references/sampling.md). Post-estimation
@@ -379,10 +379,7 @@ observations; do not select it merely because a series is long.
 when covariances are well-conditioned positive definite but is less forgiving
 of singular state covariances. Degenerate latent components need special care.
 
-For Kalman filtering, constructor `cov_jitter` affects fitting and post-estimation graphs.
-Its default is 1e-8 (1e-6 for float32).
-Record it and check sensitivity, since it adds
-to covariance diagonals and is not a scientifically specified measurement
+For Kalman filtering, check constructor `cov_jitter` and `use_joseph_form`: on `<=0.16.x`, `StandardFilter` applied per-step covariance jitter (`cov_jitter` defaults to `1e-8`, or `1e-6` for float32); in `pymc-extras 0.17.0+`, `StandardFilter` dropped per-step covariance jitter and added `use_joseph_form: bool = False` (supported only on `StandardFilter`) for symmetric positive-semidefinite covariance updates. Record both settings and check numerical sensitivity, since jitter adds to covariance diagonals and is not a scientifically specified measurement
 variance. Constructor `missing_fill_value` defaults to -9999.0; change it if this
 is a legitimate measurement, not by modifying the observed data to avoid errors.
 The constructor's `mode` configures auxiliary sampling/forecast compilation,
@@ -399,7 +396,8 @@ the direct predictive child returned by the trajectory and forecast methods.
 model context, useful for stability or covariance checks. These are inspection
 interfaces, not a substitute for predictive criticism or temporal holdouts.
 
-Sources: [filter factory, jitter, compilation and inspection methods](https://github.com/pymc-devs/pymc-extras/blob/v0.16.0/pymc_extras/statespace/core/statespace.py),
-[filter-output sampling](https://github.com/pymc-devs/pymc-extras/blob/v0.16.0/pymc_extras/statespace/core/forward_sampling.py),
-[simulation implementation](https://github.com/pymc-devs/pymc-extras/blob/v0.16.0/pymc_extras/statespace/filters/distributions.py),
+Sources: [filter factory, jitter, compilation and inspection methods](https://github.com/pymc-devs/pymc-extras/blob/v0.17.0/pymc_extras/statespace/core/statespace.py),
+[filter-output sampling](https://github.com/pymc-devs/pymc-extras/blob/v0.17.0/pymc_extras/statespace/core/forward_sampling.py),
+[simulation implementation](https://github.com/pymc-devs/pymc-extras/blob/v0.17.0/pymc_extras/statespace/filters/distributions.py),
+[standard filter Joseph form in 0.17.0](https://github.com/pymc-devs/pymc-extras/blob/v0.17.0/pymc_extras/statespace/filters/kalman_filter.py),
 [older filter-label caution, 0.15.1](https://github.com/pymc-devs/pymc-extras/blob/v0.15.1/pymc_extras/statespace/core/statespace.py).

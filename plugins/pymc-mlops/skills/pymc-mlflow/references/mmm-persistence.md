@@ -1,6 +1,6 @@
 # MMM persistence and the pyfunc boundary
 
-Target [PyMC-Marketing 1.2.0](https://github.com/pymc-labs/pymc-marketing/releases/tag/1.2.0) with the [dependencies in the autologging reference](marketing.md). Consult the released [MLflow integration](https://github.com/pymc-labs/pymc-marketing/blob/1.2.0/pymc_marketing/mlflow.py), [MMM implementation](https://github.com/pymc-labs/pymc-marketing/blob/1.2.0/pymc_marketing/mmm/mmm.py) and [inherited prediction implementation](https://github.com/pymc-labs/pymc-marketing/blob/1.2.0/pymc_marketing/model_builder.py), rather than copying stale docstring examples.
+Target [PyMC-Marketing 1.5.0](https://github.com/pymc-labs/pymc-marketing/releases/tag/1.5.0) with the [dependencies in the autologging reference](marketing.md). Consult the released [MLflow integration](https://github.com/pymc-labs/pymc-marketing/blob/1.5.0/pymc_marketing/mlflow.py), [MMM implementation](https://github.com/pymc-labs/pymc-marketing/blob/1.5.0/pymc_marketing/mmm/mmm.py) and [inherited prediction implementation](https://github.com/pymc-labs/pymc-marketing/blob/1.5.0/pymc_marketing/model_builder.py), rather than copying stale docstring examples.
 
 **Release limitation:** the built-in `MMMWrapper` always forwards `original_scale` when predicting. The current MMM posterior-predictive API has no such argument and forwards unknown keywords to `pm.sample_posterior_predictive`. Consequently the released built-in pyfunc posterior/point-prediction route is incompatible with the current MMM implementation. Logging/loading/registering the wrapper is not evidence that its prediction or serving works. Native MMM restoration and prediction remain a separate route. Do not suppress the error, alter global sampling, or silently replace the wrapper with a custom serving adapter.
 
@@ -92,9 +92,9 @@ Verification contract: the block must log `idata.nc`, load both representations,
 | Path | Contents and use |
 |---|---|
 | `log_mmm` then `load_mmm(run_id)` | MLflow pyfunc wrapper; suitable for model artifact/registry preparation, subject to the released prediction incompatibility. Do not claim posterior-free storage merely because it is wrapped as pyfunc. |
-| MMM autolog or explicit `log_inference_data(mmm.idata)` then `load_mmm(run_id, full_model=True)` | Downloads root artifact `idata.nc` and invokes `MMM.load` to rebuild the native model, training data, configuration and posterior. |
+| MMM autolog or explicit `log_inference_data(mmm.idata)` then `load_mmm(run_id, full_model=True)` | Downloads root artifact `idata.nc` (or `idata.zarr` when persisted with `idata_format="zarr"` in `1.5.0+`) and invokes `MMM.load` to rebuild the native model, training data, configuration and posterior. |
 
-`full_model=True` requires the **separate root `idata.nc` artifact**; a registered pyfunc alone does not supply this reconstruction path. If adding groups after fit, log the enriched `mmm.idata` explicitly inside its run. Preserve reconstruction attrs and `fit_data`; a generic posterior-only NetCDF is not a native MMM checkpoint. `keep_idata=False` eagerly loads groups then removes the downloaded file; it does **not** discard the posterior from the returned model. Supply a dedicated empty `dst_path`; upstream removal may warn if it cannot remove that directory. Helpers write/delete `idata.nc` in the working directory, so isolate concurrent fits and avoid existing files.
+`full_model=True` requires the **separate root `idata.nc` (or `1.5.0+` `idata.zarr`) artifact**; a registered pyfunc alone does not supply this reconstruction path. If adding groups after fit, log the enriched `mmm.idata` explicitly inside its run. Preserve reconstruction attrs and `fit_data`; a generic posterior-only NetCDF or Zarr store is not a native MMM checkpoint. `keep_idata=False` eagerly loads groups then removes the downloaded file/store; it does **not** discard the posterior from the returned model. Supply a dedicated empty `dst_path`; upstream removal may warn if it cannot remove that directory. Helpers write/delete `idata.nc` (or `idata.zarr`) in the working directory, so isolate concurrent fits and avoid existing files.
 
 ## Prediction semantics and upstream incompatibility
 
@@ -104,7 +104,7 @@ In the current native MMM, `sample_posterior_predictive(X=..., ...)` returns an 
 
 The wrapper exposes prediction-method overrides, but `log_mmm` does not declare an MLflow parameter schema; do not assume `PyFuncModel.predict(..., params=...)` transports method switches unchanged. The wrapper also defaults an absent/empty params dictionary to `{"predict_method": "predict"}`. Neither is a repair for the `original_scale` mismatch.
 
-The following **intentional failure reproduction**, not a success/demo check, continues with `pyfunc_model` and `X_pred` from the first block. It invokes the actual built-in route without catching or suppressing the exception. Run separately after the native checks; on released 1.2.0 its `original_scale` forwarding is unsupported.
+The following **intentional failure reproduction**, not a success/demo check, continues with `pyfunc_model` and `X_pred` from the first block. It invokes the actual built-in route without catching or suppressing the exception. Run separately after the native checks; on released `1.2.0–1.5.0` its `original_scale` forwarding is unsupported.
 
 ```python
 # Continuation: pyfunc_model and X_pred from the standalone block.

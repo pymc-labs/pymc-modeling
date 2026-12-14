@@ -7,7 +7,7 @@ core and batch dimensions, dtype, domain, and a reference identity.
 
 ## API and numerical boundaries
 
-Version-specific cautions below refer to PyTensor 3.3.0; use the linked official
+Version-specific cautions below track PyTensor 3.3 through 3.4.x; use the linked official
 source to check the installed version. Availability of an operation and
 availability of its gradient or backend lowering are separate questions.
 Choose an independent NumPy/SciPy reference, equation residual, or reconstruction
@@ -89,7 +89,7 @@ systems; lack of a separated stable subspace is not an optimization nuisance.
 Check Schur and generalized Schur reconstruction.
 
 `expm` is the matrix exponential, not elementwise `pt.exp`; it propagates a
-linear continuous-time system. `matrix_power` uses integer powers and
+linear continuous-time system. PyTensor 3.4.0+ adds `pytensor.tensor.linalg.sqrtm` for the principal matrix square root. `matrix_power` uses integer powers and
 `matrix_dot` composes products. `block_diag` and `kron` express block-independent
 or separable structure, but these are dense constructors: materializing a large
 Kronecker matrix can defeat the purpose of separability. Reorganize contractions
@@ -226,7 +226,7 @@ solution. All return a solution and a success flag. A false flag means the
 returned terminal state need not be a minimum/root. Check flags **and** residuals
 or first-order conditions, domain, branch selection, and sensitivity to starts.
 Method-specific bounds/brackets/Jacobian/Hessian options depend on the installed
-interface and SciPy method.
+interface and SciPy method. PyTensor 3.4.0+ adds Numba lowerings for scalar `root_scalar` and `minimize_scalar` (check installed backend coverage before compiling vector `minimize`/`root` under Numba).
 
 Implicit derivatives need a regular solution: a nonsingular root Jacobian or
 appropriate local Hessian, and a stable branch. Nonsmooth objectives, flat

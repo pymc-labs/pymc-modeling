@@ -9,13 +9,12 @@ Installing extras does not justify changing a scientifically appropriate model.
 
 ## Resolve compatibility before choosing an API
 
-This guidance targets PyMC 6.4.0, pymc-extras 0.16.0, PyTensor 3.3.7 and ArviZ 1.3.0 with the DataTree API.
-PyMC and extras both need PyTensor `>=3.3.6,<3.4`.
-Extras needs Python >=3.12, PyMC `>=6.4.0,<6.5`, ArviZ `>=1.2,<2`, and PreliZ `>=0.27,<0.29`.
+This reference covers `pymc-extras` through `0.17.0` alongside PyMC 6.4–6.5, PyTensor 3.3–3.4, and ArviZ `1.2+` DataTree workflows.
+Note the upstream version boundary: `pymc-extras 0.17.0` requires Python `>=3.12`, PyMC `>=6.4.0,<6.5`, PyTensor `>=3.3.8,<3.4`, ArviZ `>=1.2,<2`, `pytensor-ml >=0.4.0,<0.5`, and PreliZ `>=0.27,<0.29` (with the earlier Dask version cap dropped).
+Consequently, upgrading a shared environment to PyMC `6.5.0` / PyTensor `3.4.x` requires waiting for a compatible `pymc-extras` release or keeping separate environments; do not override conflicting upstream pins.
 
-These bounds define compatible versions, not the checked stack.
-The manifest keeps the upstream PyTensor floor of 3.3.6.
-Both solve groups in `pixi.lock` resolve to 3.3.7, including the default and JAX environments.
+These bounds define the documented upstream `0.17.0` target, not this repository's checked test stack.
+The local manifest keeps the PyTensor `3.3.6` floor and both solve groups in `pixi.lock` (`cpu` and `extras`) resolve PyTensor to `3.3.7`, with the `extras` environment intentionally verifying `pymc-extras 0.16.0` with PyMC `6.4.0` while `pymc-extras` caps PyTensor `<3.4`.
 
 Let the consuming project's package manager resolve dependencies. Never bypass dependency
 pins. Do not install into or replace a working environment merely to load a skill.
@@ -103,6 +102,6 @@ and [CPU/Metal momentum selection](https://github.com/pymc-devs/pymc-extras/blob
 ## Primary sources
 
 - [Official API inventory](https://www.pymc.io/projects/extras/en/stable/api_reference.html).
-- [0.16.0 dependency metadata](https://github.com/pymc-devs/pymc-extras/blob/v0.16.0/pyproject.toml).
-- [0.16.0 package exports](https://github.com/pymc-devs/pymc-extras/blob/v0.16.0/pymc_extras/__init__.py).
-- [Published release metadata](https://pypi.org/project/pymc-extras/0.16.0/).
+- [0.17.0 dependency metadata](https://github.com/pymc-devs/pymc-extras/blob/v0.17.0/pyproject.toml).
+- [0.17.0 package exports](https://github.com/pymc-devs/pymc-extras/blob/v0.17.0/pymc_extras/__init__.py).
+- [Published release metadata](https://pypi.org/project/pymc-extras/0.17.0/).

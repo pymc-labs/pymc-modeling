@@ -114,12 +114,20 @@ for routine use. CDF/survival/quantile dispatch is not supplied for every custom
 Forward maps constrained values to sampling coordinates; backward reverses it.
 Add the backward-map log Jacobian exactly once. Simplex checks use K-1 independent
 coordinates; circular wrapping is not globally invertible and Chain order matters.
-Float64 parameters may leave lower-precision intermediate constants; investigate
-construction-time constant policy for tight survival/quantile checks rather than
-casting outputs or relaxing a failed tolerance.
+Under PyTensor `<=3.3` (`cast_policy="custom"`), float64 parameters may leave lower-precision intermediate constants; investigate construction-time constant policy (`cast_policy="numpy+floatX"`, default in PyTensor 3.4+) for tight survival/quantile checks rather than casting outputs or relaxing a failed tolerance.
+
+## Named-dimension CustomDist in PyMC 6.5.0
+
+PyMC 6.5.0 introduces `pymc.dims.CustomDist` (`import pymc.dims as pmd`) for named `XTensorVariable` graphs:
+
+- `pmd.CustomDist(name, *dist_params, dist=..., logp=..., logcdf=..., support_point=..., dtype="floatX", default_transform=..., dims=..., initval=...)` (`pmd.CustomDist.dist(*dist_params, ...)` omits `name`)
+- When `dist` is provided, its callable takes `(*params, extra_dims)` where `extra_dims: dict[str, TensorVariable]` plays the role of `size` in `pm.CustomDist` and must return an `XTensorVariable` (for example, `pmd.Normal.dist(mu=mu, sigma=sigma, dim_lengths=extra_dims)`).
+- `logp`, `logcdf`, and `support_point` receive `XTensorVariable` arguments.
+- `pmd.CustomDist` does not infer a transform from `dist`: pass `default_transform` from `pymc.dims.distributions.transforms` (such as `LogOddsTransform()`) and `initval="prior"` if `0` is outside support. Without `dist`, forward sampling raises.
 
 Sources: [CustomDist](https://www.pymc.io/projects/docs/en/stable/api/distributions/custom.html),
+[named-dim CustomDist in 6.5.0](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/dims/distributions/custom.py),
 [Simulator](https://www.pymc.io/projects/docs/en/stable/api/distributions/simulator.html),
 [Potential](https://www.pymc.io/projects/docs/en/stable/api/model/generated/pymc.model.core.Potential.html),
 [log probability](https://github.com/pymc-devs/pymc/tree/v6.3.1/pymc/logprob),
-[transforms](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/distributions/transforms.py).
+[transforms](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/distributions/transforms.py).

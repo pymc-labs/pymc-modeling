@@ -21,7 +21,7 @@ before configuring backends or adaptation options (`import nutpie; print(nutpie.
 ## Workflow
 
 1. **Choose the integration route.**
-   - Standard PyMC route: `idata = pm.sample(..., nuts_sampler="nutpie", random_seed=..., nuts_sampler_kwargs={...})`
+   - Standard PyMC route: `idata = pm.sample(..., nuts_sampler="nutpie", random_seed=..., nuts={...})` (PyMC 6+ prefers `nuts={...}` over deprecated `nuts_sampler_kwargs`)
    - Direct `nutpie` route (gives full control over compilation backend, mass-matrix adaptation, and live progress/debugging):
      ```python
      import nutpie

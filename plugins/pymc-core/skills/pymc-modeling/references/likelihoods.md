@@ -198,7 +198,7 @@ in parameter inference, but not inconsistently scaled predictive comparisons.
 | ZeroSumTransform | Orthonormal subspace embedding; zero log Jacobian relative to that subspace measure. |
 | CholeskyCovPacked | Exponentiate packed diagonal; log Jacobian is sum of transformed diagonals. Output remains a factor. |
 | CholeskyCovTransform | Free vector to L to SPD L L.T; Jacobian n log 2 + sum_k(n-k+2) log L_kk. |
-| CholeskyCorrTransform | Free partial coordinates to row-normalized lower factor, not correlation matrix itself. Verify nondefault orientation separately. |
+| CholeskyCorrTransform | Free partial coordinates to row-normalized lower-triangular factor, not correlation matrix itself. PyMC 6.5.0 removed the `upper` argument (always lower-triangular). |
 | circular | Local angular chart; wrapping is not a global real-line bijection. |
 | Chain | Ordered composition with compatible event dimensions and summed Jacobians. |
 | SumTo1 | Historical chart restores last component; remaining coordinates are still constrained. Use simplex instead of deprecated sum_to_1. |
@@ -208,10 +208,7 @@ independent coordinates. Those checks do not establish the base density's normal
 
 ## Dtype and named dimensions
 
-Float64 observations do not prevent float32 intermediates from constants; a final
-cast cannot recover lost precision. Choose construction-time constant policy and
-dtype deliberately for tight checks, preserving failures rather than loosening
-oracles. Scalar-event `(N,K)` Normals have `(N,K)` logp; `(N,K)` MvNormal has `(N,)`.
+Under PyTensor `<=3.3` (`cast_policy="custom"`), float64 observations do not prevent float32 intermediates from Python float constants, and a final cast cannot recover lost precision. PyTensor 3.4+ defaults `cast_policy="numpy+floatX"`; still verify `floatX` and graph constants for tight checks, preserving failures rather than loosening oracles. Scalar-event `(N,K)` Normals have `(N,K)` logp; `(N,K)` MvNormal has `(N,)`.
 Shape labels cannot convert one event law into the other.
 
 `pymc.dims` uses named xtensors, unlike ordinary positional `dims`. Supply labelled
@@ -225,7 +222,7 @@ need matching `DimTransform` implementations rather than regular tensor transfor
 Sources: [continuous families](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/distributions/continuous.py),
 [discrete families](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/distributions/discrete.py),
 [mixtures](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/distributions/mixture.py),
-[transforms](https://github.com/pymc-devs/pymc/blob/v6.3.1/pymc/distributions/transforms.py),
-[named distributions](https://github.com/pymc-devs/pymc/tree/v6.3.1/pymc/dims/distributions),
+[transforms](https://github.com/pymc-devs/pymc/blob/v6.5.0/pymc/distributions/transforms.py),
+[named distributions](https://github.com/pymc-devs/pymc/tree/v6.5.0/pymc/dims/distributions),
 [Censored](https://www.pymc.io/projects/docs/en/stable/api/distributions/censored.html),
 [Truncated](https://www.pymc.io/projects/docs/en/stable/api/distributions/truncated.html).
